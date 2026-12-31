@@ -453,13 +453,18 @@ fn book_spread(s:State,mut v:ui.View<Msg>,w:f32,h:f32,lift:f32) {
                                         let c=s.db.copies[i]
                                         if c[0u64]!=b[0u64] { continue }
                                         let missing=unavailable(s.db,c[1u64])
-                                        v.row_at("localCopy",i,ui.Box { gap:8.0,align:.Center }) { mut v =>
+                                        v.col_at("localCopy",i,ui.Box { gap:8.0,align:.Center }) { mut v =>
                                             v.col("copyInfo",ui.Box { gap:3.0 }) { mut v =>
                                                 v.text_box("label",if missing { "Missing · ${c[2u64]}" } else { c[2u64] },.Fill,.Hug,v.style(font(16.0,ink())))
                                                 v.text_box("path",c[1u64],.Fill,.Hug,v.style(font(13.0,wine())))
                                             }
                                             if missing { compact_button(mut v,"locate","Reconnect…",.Act(101u64,i+1u64),true) }
-                                            else { compact_button(mut v,"show","Show saved file",.Act(102u64,i),true) }
+                                            else {
+                                                v.row("copyActions",ui.Box { gap:8.0 }) { mut v =>
+                                                    compact_button(mut v,"openCopy","Open book",.Act(103u64,i+1u64),false)
+                                                    compact_button(mut v,"show","Show saved file",.Act(102u64,i),true)
+                                                }
+                                            }
                                         }
                                     }
                                 }

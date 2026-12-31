@@ -2,9 +2,9 @@
 
 ## Open a downloaded book
 
-- [ ] Add **Open book** to book details and the downloaded shelf. Open the selected local EPUB in the system’s default reader without downloading it again.
-- [ ] Let the reader choose an edition when several copies exist. Keep **Show saved file** available separately.
-- [ ] Test opening offline after restarting Direct, locating a moved file, and recovering when no EPUB reader is installed.
+- [x] Add **Open book** to book details and the downloaded shelf. Open the selected local EPUB in the system’s default reader without downloading it again.
+- [x] Let the reader choose an edition when several copies exist. Keep **Show saved file** available separately.
+- [x] Test opening offline after restarting Direct, locating a moved file, and recovering when no EPUB reader is installed.
 
 ## Show downloaded books in My Library
 

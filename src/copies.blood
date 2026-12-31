@@ -47,7 +47,11 @@ fn record_copy(mut db:Library,path:str,label:str,replace:u64) needs { LibraryHos
     refresh_copies(mut db)
 }
 fn locate_copy(mut db:Library,path:str) needs { LibraryHost,std.sys.Fs } {
-    if !local_epub(path) { db.note="Choose a local EPUB."; return }
+    let normalized=std.text.replace(path,"\\","/")
+    if !local_epub(path) || normalized.contains("/./") || normalized.contains("/../") || normalized.contains("//") {
+        db.note="Choose a local EPUB using its full path."
+        return
+    }
     let data=try { std.sys.Fs.read_regular_bounded_nofollow(path,64000000u64)? } catch { e => { db.note="Choose a readable EPUB up to 64 MB."; return } }
     if !valid_epub(data.view_of()) { db.note="Choose a valid EPUB."; return }
     let slot=db.relocating
@@ -59,4 +63,37 @@ fn locate_copy(mut db:Library,path:str) needs { LibraryHost,std.sys.Fs } {
     db.note="EPUB linked"
     record_copy(mut db,path,label,slot)
     if db.note=="EPUB linked" { db.saved_path=path.clone(); db.sheet=1u64; db.parent=0u64 }
+}
+
+fn open_copy(mut db:Library,slot:u64) needs { LibraryHost, std.sys.Fs } {
+    if db.selected>=db.order.len() || db.busy { return }
+    if db.sheet==0u64 { db.saved_path="" }
+    let key=db.books[db.order[db.selected]][0u64].clone()
+    let index=slot
+    if slot==0u64 {
+        for i in 0u64..db.copies.len() {
+            if db.copies[i][0u64]!=key { continue }
+            if index!=0u64 {
+                db.sheet=1u64
+                db.saved_path=""
+                refresh_copies(mut db)
+                db.note="Choose a local edition to open."
+                return
+            }
+            index=i+1u64
+        }
+    }
+    if index==0u64 || index>db.copies.len() || db.copies[index-1u64][0u64]!=key { return }
+    let path=db.copies[index-1u64][1u64].clone()
+    db.sheet=1u64
+    refresh_copies(mut db)
+    if !local_epub(path) || unavailable(db,path) { db.note="File missing. Reconnect this copy."; return }
+    let data=try { std.sys.Fs.read_regular_bounded_nofollow(path,64000000u64)? } catch { e => { db.note="Cannot read this EPUB. Check its location and permissions."; return } }
+    if !valid_epub(data.view_of()) { db.note="This file is no longer a valid EPUB."; return }
+    if !(std.os.target() is .Windows) && !path.starts_with("/") { db.note="Reconnect this book on this computer."; return }
+    let launched=if db.testing || request(2u64,0u64,"")==1u64 { false }
+        else if std.os.macos() { request(38u64,0u64,"epub:${path}")==1u64 }
+        else { request(38u64,0u64,path)==1u64 }
+    if !launched { db.note="Set a default EPUB reader or use Show saved file."; return }
+    db.note="Opening in your EPUB reader…"
 }

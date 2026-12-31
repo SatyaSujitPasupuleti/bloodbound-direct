@@ -233,6 +233,7 @@ fn inspector(s: State,mut v: ui.View<Msg>,height:f32) {
             }
             }
         }
+        if s.tab==2u64 && has_copy(s.db,b[0u64]) { button(mut v,"openBook","Open book",.Act(103u64,0u64),false) }
         actions(mut v,b)
     }
 }

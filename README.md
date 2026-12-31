@@ -106,3 +106,5 @@ Keep the unpackaged executable in `.build` and launch it from there so it can fi
 Open **My Library → Downloaded** to see books saved on this computer, including books you haven’t marked as read. Select **Details & editions** to see each copy and its location. Changing the download folder leaves earlier copies in place.
 
 For an older download, find its title, open the details and choose **Locate EPUB**. If a file has moved, choose **Reconnect** next to its missing entry. Direct stores these paths locally in your profile. Back it up before downgrading because earlier versions cannot read profiles with linked copies.
+
+Choose **Open book** in My Library to read a local EPUB in your system reader. If several copies are linked, pick one in book details. **Show saved file** opens its location separately. Direct checks the file locally and never downloads a replacement automatically.

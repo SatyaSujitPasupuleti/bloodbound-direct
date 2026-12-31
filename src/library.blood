@@ -401,6 +401,7 @@ fn update(mut db: Library, op: u64, arg: u64, text: str) -> u64 needs { LibraryH
         db.offer=""
     }
     if op==93u64 && db.store_until==0u64 { store_begin(mut db,""); return db.rev }
+    if op==103u64 { open_copy(mut db,arg); return db.rev }
     if op==102u64 && db.sheet==1u64 && arg<db.copies.len() && db.selected<db.order.len() {
         refresh_copies(mut db)
         let c=db.copies[arg]

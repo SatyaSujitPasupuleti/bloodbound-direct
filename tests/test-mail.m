@@ -16,9 +16,23 @@ static DraftCapture *capture;
 - (BOOL)canPerformWithItems:(NSArray *)items { return items.count==1; }
 - (void)performWithItems:(NSArray *)items { self.attachments=items; }
 @end
+// Capture the separate Open book and Show saved file requests.
+static BOOL readerInstalled;
+static NSURL *openedBook, *revealedBook;
+@interface ReaderCapture : NSObject
+@property(readonly) BOOL accessibilityDisplayShouldReduceMotion;
+@end
+@implementation ReaderCapture
++ (instancetype)sharedWorkspace { return [ReaderCapture new]; }
+- (NSURL *)URLForApplicationToOpenURL:(NSURL *)file { return readerInstalled ? file : nil; }
+- (BOOL)openURL:(NSURL *)file { openedBook=file; return YES; }
+- (void)activateFileViewerSelectingURLs:(NSArray *)files { revealedBook=files.firstObject; }
+@end
+#define NSWorkspace ReaderCapture
 #define NSSharingService DraftCapture
 #include "../src/panels.m"
 #undef NSSharingService
+#undef NSWorkspace
 int main(void) {
     @autoreleasepool {
         NSURL *root=[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
@@ -27,6 +41,12 @@ int main(void) {
         NSURL *file=[folder URLByAppendingPathComponent:@"Test Book.epub"];
         assert([@"test fixture" writeToURL:file atomically:YES encoding:NSUTF8StringEncoding error:nil]);
         assert(!room_draft(file.path.UTF8String,"reader@kindle.com","Selected Book",12));
+        NSString *book=[@"epub:" stringByAppendingString:file.path];
+        assert(!room_open(book.UTF8String,0) && !openedBook);
+        readerInstalled=YES;
+        assert(room_open(book.UTF8String,0) && [openedBook.path isEqual:file.path] && !revealedBook);
+        openedBook=nil;
+        assert(room_open(file.path.UTF8String,0) && [revealedBook.path isEqual:file.path] && !openedBook);
         capture=[DraftCapture new];
         assert(!room_draft(file.path.UTF8String,"reader@kindle.com","Selected Book",11));
         assert(room_draft(file.path.UTF8String,"reader@kindle.com","Selected Book",12)==1);
