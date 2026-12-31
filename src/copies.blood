@@ -1,0 +1,62 @@
+namespace room
+
+// Each row stores a stable book ID, local path and display label. No source URLs.
+fn has_copy(db:Library,key:str) -> bool {
+    for c in db.copies { if c[0u64]==key { return true } }
+    false
+}
+fn local_epub(path:str) -> bool {
+    if !clean_text(path) || path.len<6u64 || path.len>4095u64 || !std.text.lower(path).ends_with(".epub") { return false }
+    let p=std.text.replace(path,"\\","/")
+    if p.starts_with("//") { return false }
+    if path.starts_with("/") { return true }
+    let b:[u8]=p
+    ((b[0u64]>=65u8 && b[0u64]<=90u8) || (b[0u64]>=97u8 && b[0u64]<=122u8)) && b[1u64]==58u8 && b[2u64]==47u8 && !p[2u64..p.len].contains(":")
+}
+fn copy_present(path:str) -> bool needs { std.sys.Fs } {
+    let info=try { std.sys.Fs.lstat(path)? } catch { e => return false }
+    info.kind is std.sys.FileKind.File && info.len>0u64
+}
+fn refresh_copies(mut db:Library) needs { std.sys.Fs } {
+    db.missing=Vec.new<str>()
+    if db.selected>=db.order.len() { return }
+    let key=db.books[db.order[db.selected]][0u64]
+    for c in db.copies {
+        if c[0u64]==key && !copy_present(c[1u64]) { db.missing.push(c[1u64].clone()) }
+    }
+}
+fn unavailable(db:Library,path:str) -> bool {
+    for p in db.missing { if p==path { return true } }
+    false
+}
+fn record_copy(mut db:Library,path:str,label:str,replace:u64) needs { LibraryHost,std.sys.Fs } {
+    if db.selected>=db.order.len() || !local_epub(path) { db.note="Choose an absolute EPUB path."; return }
+    let key=db.books[db.order[db.selected]][0u64].clone()
+    let before=db.copies.clone()
+    let slot=replace
+    for i in 0u64..db.copies.len() {
+        if db.copies[i][1u64]==path {
+            if label=="Local EPUB" && slot!=i+1u64 { db.note="That file is already linked."; return }
+            slot=i+1u64
+        }
+    }
+    let row=fields("${key}\t${path}\t${label}")
+    if slot==0u64 { db.copies.push(move row) }
+    else { try { db.copies.set(slot-1u64,move row)? } catch { std.NotFound {} => return } }
+    if !save_profile(mut db) { db.copies=move before; return }
+    refresh_copies(mut db)
+}
+fn locate_copy(mut db:Library,path:str) needs { LibraryHost,std.sys.Fs } {
+    if !local_epub(path) { db.note="Choose a local EPUB."; return }
+    let data=try { std.sys.Fs.read_regular_bounded_nofollow(path,64000000u64)? } catch { e => { db.note="Choose a readable EPUB up to 64 MB."; return } }
+    if !valid_epub(data.view_of()) { db.note="Choose a valid EPUB."; return }
+    let slot=db.relocating
+    if slot>0u64 {
+        if slot>db.copies.len() || db.selected>=db.order.len() || db.copies[slot-1u64][0u64]!=db.books[db.order[db.selected]][0u64] { return }
+        for c in db.copies { if c[1u64]==path && c[1u64]!=db.copies[slot-1u64][1u64] { db.note="That file is already linked."; return } }
+    }
+    let label=if slot>0u64 { db.copies[slot-1u64][2u64].clone() } else { "Local EPUB" }
+    db.note="EPUB linked"
+    record_copy(mut db,path,label,slot)
+    if db.note=="EPUB linked" { db.saved_path=path.clone(); db.sheet=1u64; db.parent=0u64 }
+}

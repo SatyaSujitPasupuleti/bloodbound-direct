@@ -8,10 +8,10 @@
 
 ## Show downloaded books in My Library
 
-- [ ] Add a **Downloaded** filter that includes every successful local download, even if the book was never saved to a shelf or marked as read.
-- [ ] Persist the book, edition and actual saved path after a successful write. Preserve earlier locations when the default folder changes. Exclude failed and cancelled transfers.
-- [ ] Let readers locate earlier downloads that predate tracking. Flag missing copies and offer to reconnect them without changing reading history.
-- [ ] Test multiple editions, duplicate filenames, folder changes, restarts and missing files.
+- [x] Add a **Downloaded** filter that includes every successful local download, even if the book was never saved to a shelf or marked as read.
+- [x] Persist the book, edition and actual saved path after a successful write. Preserve earlier locations when the default folder changes. Exclude failed and cancelled transfers.
+- [x] Let readers locate earlier downloads that predate tracking. Flag missing copies and offer to reconnect them without changing reading history.
+- [x] Test multiple editions, duplicate filenames, folder changes, restarts and missing files.
 
 ## Already available
 

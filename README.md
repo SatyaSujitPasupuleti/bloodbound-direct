@@ -100,3 +100,9 @@ Keep the unpackaged executable in `.build` and launch it from there so it can fi
 ## License
 
 [MIT](LICENSE) covers original project work. Blood and its dependencies retain their own notices. Third-party books, metadata and cover artwork remain subject to their respective terms.
+
+### Find downloaded books
+
+Open **My Library → Downloaded** to see books saved on this computer, including books you haven’t marked as read. Select **Details & editions** to see each copy and its location. Changing the download folder leaves earlier copies in place.
+
+For an older download, find its title, open the details and choose **Locate EPUB**. If a file has moved, choose **Reconnect** next to its missing entry. Direct stores these paths locally in your profile. Back it up before downgrading because earlier versions cannot read profiles with linked copies.
