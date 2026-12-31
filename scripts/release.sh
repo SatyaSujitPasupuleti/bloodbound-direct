@@ -64,8 +64,11 @@ EOF
 
 mac() {
     local tree=.build/blood-0.0.25
-    export BLOOD_CACHE_DIR="$work/cache"
-    mkdir "$work/toolchain" "$work/cache" "$work/notices"
+    # Blood rejects compiler caches inside a Git checkout.
+    BLOOD_CACHE_DIR=$(mktemp -d)
+    export BLOOD_CACHE_DIR
+    trap 'rm -rf "$BLOOD_CACHE_DIR"' EXIT
+    mkdir "$work/toolchain" "$work/notices"
     fetch https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-macos-arm64.tar.gz blood.tgz \
         d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
     tar xzf "$work/blood.tgz" -C "$work/toolchain"
