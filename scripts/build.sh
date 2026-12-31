@@ -62,7 +62,8 @@ if [ "${1:-}" = profile ]; then
   cat tests/profile.blood tests/covers.blood >> "$dest/main.blood"
   if [ -n "${BLOODBOUND_ADAPTERS:-${BLOODBOUND_ADAPTER:-}}" ]; then
     sed '/if(op>=30)/i\
-    if(op==98)return adapter_calls(); if(op==33)abort();' src/bridge.c > "$dest/bridge.c"
+    if(op==98)return adapter_calls(); if(op==33)abort();
+' src/bridge.c > "$dest/bridge.c"
     if [ -n "${BLOODBOUND_ADAPTERS:-}" ]; then
       cat tests/registry.blood >> "$dest/main.blood"
     else
@@ -113,7 +114,8 @@ if [ "${1:-}" = panels ]; then
       if(op==96)return warmed;\
       if(op==97){delivered=1;return 0;}\
       if(op==66){warmed=1;return 1;}if(op==69)return delivered;\
-    }' src/bridge.c > "$dest/bridge.c"
+    }
+' src/bridge.c > "$dest/bridge.c"
 fi
 # Only instrument the two graphical test targets with synthetic jackets.
 case "${1:-}" in
@@ -124,7 +126,8 @@ case "${1:-}" in
         /^uint64_t room_read.*{/a\
     if(mode==6 && index<13 && fixture_enabled(index))return fixture_cover(out,cap,index);
         /^uint64_t room_action.*{/a\
-    if(op==68 && arg<13 && fixture_enabled(arg))return 1;' "$dest/bridge.c" > "$dest/bridge.tmp"
+    if(op==68 && arg<13 && fixture_enabled(arg))return 1;
+' "$dest/bridge.c" > "$dest/bridge.tmp"
         mv "$dest/bridge.tmp" "$dest/bridge.c"
         ;;
 esac
