@@ -1,0 +1,3 @@
+#!/bin/bash
+case " $* " in *" -c "*) ;; *) set -- "$@" "$(dirname "$0")/probe.o" ;; esac
+exec /usr/bin/clang "${@/-std=c23/-std=c2x}"

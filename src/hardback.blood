@@ -1,0 +1,89 @@
+namespace room
+
+fn tone(value:f32) -> u8 { std.num.min(255.0,std.num.max(0.0,value)).to_u64().to_u8() }
+fn ridge(t:f32) -> f32 { std.num.max(0.0,1.0-t*t) }
+
+// The cover and paper share a rotation. Measure coverage in book coordinates
+// so the leaves stay parallel and the silhouette is smooth on either edge.
+fn coverage(distance:f32) -> f32 { std.num.min(1.0,std.num.max(0.0,0.5-distance)) }
+
+// Coordinates are in the featured jacket's 456 by 624 texture, independent of window size.
+fn hardback(mut sh:ui.Window,src:[u8],w:u64,h:u64) -> ui.ImageId needs { ui.WindowHost } {
+    if w<2u64 || h<2u64 || src.len!=w*h*4u64 { return ui.ImageId.none() }
+    let bufout=std.buf.filled<u8>(1138176u64,0u8)
+    let out=std.buf.slice_mut<u8>(mut bufout,0u64,1138176u64)
+    for y in 0u64..624u64 {
+        for x in 0u64..456u64 {
+            let p=(y*456u64+x)*4u64
+            let fy=y.to_f32()-54.0
+            let fx=x.to_f32()-22.0
+            let u=fx*0.9967-fy*0.081
+            let v=fy*0.9967+fx*0.081
+            let right=u-360.0
+            let foot=v-536.4
+            let edge=std.num.max(-u,right)
+            let end=std.num.max(-v,foot)
+            let cx=std.num.max(0.0,edge+3.0)
+            let cy=std.num.max(0.0,end+3.0)
+            let face=coverage((cx*cx+cy*cy-9.0)/6.0)
+            let paper=coverage(std.num.max(std.num.max(2.0-u,right-9.0),std.num.max(5.0-v,foot-5.0)))
+            let d=std.num.max(std.num.max(16.0-u,right-16.0),std.num.max(16.0-v,foot-16.0))
+            let shadow=0.52*ridge(std.num.max(0.0,d)/29.0)
+            let leaves=paper*(1.0-face)
+            let alpha=face+leaves+shadow*(1.0-paper)*(1.0-face)
+            if alpha<=0.0 { continue }
+            out[p+3u64]=tone(255.0*alpha)
+            if face+leaves<=0.0 { continue }
+            let grooves=ridge((right-1.8)/0.85)+ridge((right-4.2)/0.85)+ridge((right-6.8)/0.85)
+            let light=if right>0.0 { 0.98-0.19*grooves-0.10*ridge(right/3.0) } else { 1.0 }
+            let leaf=light*leaves/alpha
+            if face>0.0 {
+                let sx=std.num.max(0.0,u)*(w-1u64).to_f32()/360.0
+                let sy=std.num.max(0.0,v)*(h-1u64).to_f32()/536.4
+                let ix=std.num.min(w-2u64,sx.to_u64())
+                let iy=std.num.min(h-2u64,sy.to_u64())
+                let dx=sx-ix.to_f32()
+                let dy=sy-iy.to_f32()
+                let a=(iy*w+ix)*4u64
+                let b=a+w*4u64
+                let shade=1.0-0.45*ridge(u/8.6)-0.22*ridge((u-17.0)/7.0)-0.24*ridge(right/7.0)
+                let gleam=42.0*ridge((u-8.6)/8.0)
+                for c in 0u64..3u64 {
+                    let top=src[a+c].to_f32()*(1.0-dx)+src[a+c+4u64].to_f32()*dx
+                    let low=src[b+c].to_f32()*(1.0-dx)+src[b+c+4u64].to_f32()*dx
+                    let tint=if c==0u64 { 246.0 } else if c==1u64 { 224.0 } else { 185.0 }
+                    let color=std.num.min(255.0,(top*(1.0-dy)+low*dy)*shade+gleam)
+                    out[p+c]=tone(color*face/alpha+tint*leaf)
+                }
+            } else {
+                out[p]=tone(246.0*leaf)
+                out[p+1u64]=tone(224.0*leaf)
+                out[p+2u64]=tone(185.0*leaf)
+            }
+        }
+    }
+    sh.upload_image(std.buf.slice_u8(bufout,0u64,1138176u64),456u64,624u64)
+}
+
+// Paired cast-brass supports. Mirror the bevel and arch, leaving the foot level.
+fn rail_end(mut sh:ui.Window,right:bool) -> ui.ImageId needs { ui.WindowHost } {
+    let rgba=std.buf.filled<u8>(46080u64,0u8)
+    let dst=std.buf.slice_mut<u8>(mut rgba,0u64,46080u64)
+    for y in 0u64..144u64 {
+        for x in 0u64..80u64 {
+            let u=if right { 79u64-x } else { x }
+            let dx=72.0-u.to_f32()
+            let dy=116.0-y.to_f32()
+            if y<116u64 && dx>0.0 && dx*dx/5184.0+dy*dy/13456.0>1.0 { continue }
+            if dx<0.0 && y<8u64 && dx*dx+(8.0-y.to_f32())*(8.0-y.to_f32())>64.0 { continue }
+            let t=u.to_f32()/79.0
+            let glint=ridge((t-0.33)/0.38)
+            let p=(y*80u64+x)*4u64
+            dst[p]=if y>=136u64 { 230u8 } else { tone(148.0-49.0*t+98.0*glint) }
+            dst[p+1u64]=if y>=136u64 { 191u8 } else { tone(91.0-34.0*t+111.0*glint) }
+            dst[p+2u64]=if y>=136u64 { 122u8 } else { tone(44.0-20.0*t+85.0*glint) }
+            dst[p+3u64]=255u8
+        }
+    }
+    sh.upload_image(std.buf.slice_u8(rgba,0u64,46080u64),80u64,144u64)
+}

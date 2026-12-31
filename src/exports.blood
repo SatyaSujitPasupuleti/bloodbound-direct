@@ -1,0 +1,28 @@
+namespace room
+
+// A user-confirmed save panel owns overwrite approval. Automatic downloads
+// and mail drafts publish exclusively, retrying only a name collision.
+fn publish_file(path:str,ext:str,bytes:[u8],replace:bool) -> str needs { LibraryHost,std.sys.Fs } {
+    if path.len==0u64 || bytes.len()==0u64 || !clean_text(path) { return "" }
+    let file=try { std.sys.AtomicFile.create(path,384u32)? } catch { e => return "" }
+    let written=try { std.sys.AtomicFile.write_all(file,bytes)?; true } catch { e => false }
+    if !written { std.sys.AtomicFile.abort(move file); return "" }
+    if replace {
+        try { std.sys.AtomicFile.commit(move file)? } catch { e => return "" }
+        return path.clone()
+    }
+    let (tmp,fd)=std.sys.AtomicFile.into_parts(move file)
+    let closed=try { std.sys.Fs.close(move fd)?; true } catch { e => false }
+    let saved=""
+    if closed {
+        let source=tmp.to_str_lossy()
+        for n in 1u64..10001u64 {
+            let name=if n==1u64 { "${path}.${ext}" } else { "${path} (${n}).${ext}" }
+            let result=request(61u64,0u64,"${source}\t${name}")
+            if result==1u64 { saved=name.clone(); break }
+            if result!=2u64 { break }
+        }
+    }
+    let _=try std.sys.Fs.remove_os(tmp)
+    move saved
+}

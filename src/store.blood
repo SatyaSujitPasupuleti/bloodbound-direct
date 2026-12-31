@@ -1,0 +1,60 @@
+namespace room
+
+// Keep only this session's recent, fixed diagnostic labels and sizes.
+// Do not copy request data, responses, book details or account identifiers.
+fn diagnostic(mut db:Library,event:str,size:u64) needs { LibraryHost,std.sys.Fs } {
+    if db.testing { return }
+    let base=profile_path()
+    if base.len==0u64 { return }
+    if db.events.len>12288u64 { db.events="" }
+    let now=request(13u64,0u64,"")
+    let previous=db.events
+    let line="${previous}t_ms=${now} ${event} bytes=${size}\n"
+    let bytes:[u8]=line
+    let _=publish_file("${base}.diagnostics.log","",bytes,true)
+    db.events=line.clone()
+}
+fn store_id(id:str) -> bool {
+    if id.len!=10u64 || !id.starts_with("B") { return false }
+    let bytes:[u8]=id
+    for c in bytes { if !(c>=65u8 && c<=90u8) && !(c>=48u8 && c<=57u8) { return false } }
+    true
+}
+fn store_stop(mut db:Library) needs { LibraryHost } {
+    if db.store_until!=0u64 { let _=request(92u64,0u64,"") }
+    db.store_until=0u64
+}
+fn store_begin(mut db:Library,id:str) needs { LibraryHost,std.sys.Fs } {
+    if db.testing || db.sheet!=1u64 || db.selected>=db.order.len() || request(62u64,0u64,"")==0u64 { return }
+    store_stop(mut db)
+    db.store_id=""
+    db.offer="unknown"
+    let b=db.books[db.order[db.selected]]
+    let title=b[1u64]
+    let by=b[2u64]
+    if title.len==0u64 || by.len==0u64 || !clean_text(title) || !clean_text(by) || (id.len>0u64 && !store_id(id)) { return }
+    let url=if id.len==0u64 { search_url("https://www.amazon.com/s","${title} ${by}",true) } else { "https://www.amazon.com/dp/${id}" }
+    if url.len==0u64 || request(90u64,0u64,"${url}\t${title}\t${by}\t${id}")==0u64 { diagnostic(mut db,"kindle.start_failed",0u64); return }
+    db.store_id=id.clone()
+    db.store_until=request(13u64,0u64,"")+10000u64
+    db.offer="checking"
+    diagnostic(mut db,if id.len==0u64 { "kindle.search" } else { "kindle.product" },0u64)
+}
+fn store_poll(mut db:Library) needs { LibraryHost,std.sys.Fs } {
+    if db.store_until==0u64 { return }
+    if db.sheet!=1u64 { store_stop(mut db); return }
+    let ready=request(91u64,0u64,"")==1u64
+    if !ready && request(13u64,0u64,"")<db.store_until { return }
+    let value=if ready { disk(90u64) } else { "timeout" }
+    store_stop(mut db)
+    db.rev+=1u64
+    if db.store_id.len==0u64 && store_id(value) { store_begin(mut db,value); return }
+    if store_id(db.store_id) && (value=="included" || value=="edition") {
+        db.offer=value.clone()
+        diagnostic(mut db,if value=="included" { "kindle.included" } else { "kindle.edition_only" },0u64)
+    } else {
+        db.offer="unknown"
+        db.store_id=""
+        diagnostic(mut db,if !ready { "kindle.timeout" } else if value=="failed" { "kindle.web_error" } else { "kindle.no_match" },0u64)
+    }
+}

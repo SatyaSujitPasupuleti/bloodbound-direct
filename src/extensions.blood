@@ -1,0 +1,260 @@
+namespace room
+struct Provider {
+    name: str
+    host: str
+    enabled: bool = false
+    account_id: str = ""
+    search: str = ""
+    records: Vec<str>
+    links: Vec<str>
+    manifest: str = ""
+}
+fn provider(name: str, host: str) -> Provider {
+    Provider { name: name.clone(), host: host.clone(), records: Vec.new<str>(), links: Vec.new<str>() }
+}
+fn builtins() -> Vec<Provider> {
+    let result=Vec.new<Provider>()
+    let gutenberg=provider("Project Gutenberg","www.gutenberg.org")
+    gutenberg.enabled=true
+    result.push(move gutenberg)
+    move result
+}
+fn valid_host(host: str) -> bool {
+    if host.len>253u64 || !host.contains(".") || host.ends_with(".local") || host.ends_with(".localhost") { return false }
+    let last=false
+    for label in host.split(".") {
+        if label.len==0u64 || label.len>63u64 || label.starts_with("-") || label.ends_with("-") { return false }
+        last=label.len>=2u64
+        let bytes:[u8]=label
+        for b in bytes {
+            if !std.text.is_ascii_lower(b) {
+                last=false
+                if !std.text.is_ascii_digit(b) && b!=45u8 { return false }
+            }
+        }
+    }
+    last
+}
+fn clean_text(s: str) -> bool {
+    let bytes:[u8]=s
+    for b in bytes { if b<32u8 || b==127u8 { return false } }
+    true
+}
+fn link_ok(url: str,host: str) -> bool {
+    let prefix="https://${host}"
+    url.len<8192u64 && clean_text(url) && !url.contains("\\") && !url.contains(" ") && (url==prefix || url.starts_with("${prefix}/") || url.starts_with("${prefix}?"))
+}
+fn valid_record(s: str) -> bool {
+    let bytes:[u8]=s
+    let work=s.starts_with("OL") && s.ends_with("W")
+    let start=if work { 2u64 } else { 0u64 }
+    let end=if work { s.len-1u64 } else { s.len }
+    if start>=end { return false }
+    for j in start..end { if !std.text.is_ascii_digit(bytes[j]) { return false } }
+    true
+}
+fn json_text(value: std.json.Value) -> str {
+    match value { .Str { value: s } => s.clone(), _ => "" }
+}
+fn install(mut db: Library, raw: str, enabled: bool) -> bool {
+    let total=raw.len
+    for item in db.providers { total+=item.manifest.len }
+    if total>2000000u64 { return false }
+    let obj=try { std.json.decode<std.json.Value>(raw)? } catch { std.json.Bad { .. } => return false }
+    for slot in 0u64..account_count(db) { if std.text.eq_fold(account_at(db,slot).name,json_text(runtime_field(obj,"name"))) { return false } }
+    append_source(mut db.providers,raw,enabled)
+}
+fn append_source(mut providers: Vec<Provider>,raw: str,enabled: bool) -> bool {
+    if raw.len>2000000u64 { return false }
+    let root=try { std.json.decode<std.json.Value>(raw)? } catch { std.json.Bad { .. } => return false }
+    let p=provider("","")
+    let version=false
+    match root {
+        .Object { keys, values } => {
+            for j in 0u64..keys.len() {
+                let k=keys[j]
+                for z in 0u64..j { if keys[z]==k { return false } }
+                if k=="version" { version=std.json.encode<std.json.Value>(values[j])=="1" }
+                else if k=="name" { p.name=json_text(values[j]) }
+                else if k=="host" { p.host=json_text(values[j]) }
+                else if k=="search" { p.search=json_text(values[j]); if p.search.len==0u64 { return false } }
+                else if k=="files" {
+                    match values[j] {
+                        .Object { keys: ids, values: urls } => {
+                            for i in 0u64..ids.len() {
+                                if !valid_record(ids[i]) { return false }
+                                p.records.push(ids[i].clone())
+                                p.links.push(json_text(urls[i]))
+                            }
+                        }
+                        _ => return false
+                    }
+                } else { return false }
+            }
+        }
+        _ => return false
+    }
+    for slot in 0u64..adapter_count() { if std.text.eq_fold(std.text.trim(p.name),adapter_name(slot)) { return false } }
+    if std.text.eq_fold(std.text.trim(p.name),"Project Gutenberg") { return false }
+    if !version || !valid_host(p.host) || !clean_text(p.name) || p.name.len==0u64 || p.name!=std.text.trim(p.name) || p.name.len>50u64 { return false }
+    if p.search.len==0u64 && p.links.len()==0u64 { return false }
+    if p.search.len>0u64 && !link_ok(p.search,p.host) { return false }
+    for url in p.links { if !link_ok(url,p.host) { return false } }
+    for existing in providers { if std.text.lower(existing.name)==std.text.lower(p.name) { return false } }
+    p.enabled=enabled
+    p.manifest=std.json.encode<std.json.Value>(root)
+    providers.push(move p)
+    true
+}
+fn edition(db: Library, index: u64) -> str {
+    if db.selected>=db.order.len() || index>=db.providers.len() { return "" }
+    let b=db.books[db.order[db.selected]]
+    if index==0u64 {
+        let id=num(b[0u64])
+        if id==0u64 {
+            for i in 0u64..402u64 {
+                let item=db.books[i]
+                if num(item[0u64])>0u64 && std.text.lower(item[1u64])==std.text.lower(b[1u64]) && std.text.lower(item[2u64])==std.text.lower(b[2u64]) { id=num(item[0u64]); break }
+            }
+        }
+        if id>0u64 { return "https://www.gutenberg.org/cache/epub/${id}/pg${id}-images-3.epub" }
+        return ""
+    }
+    let p=db.providers[index]
+    for i in 0u64..p.records.len() { if p.records[i]==b[11u64] { return p.links[i].clone() } }
+    ""
+}
+fn provider_row(db: Library,i: u64) -> Vec<str> {
+    let p=db.providers[i]
+    let name=p.name
+    let host=p.host
+    let on=if p.enabled { "1" } else { "0" }
+    let kind=if i==0u64 { "gutenberg" } else { "custom" }
+    let action=if edition(db,i).len>0u64 { "1" } else if p.search.len>0u64 { "2" } else { "0" }
+    fields("${name}\t${host}\t${on}\t${kind}\t${action}")
+}
+
+fn read_repo(mut db: Library,raw: str,custom: bool) -> bool {
+    if raw.len==0u64 || raw.len>512000u64 { return false }
+    let root=try { std.json.decode<std.json.Value>(raw)? } catch { std.json.Bad { .. } => return false }
+    let candidates=Vec.new<Provider>()
+    let name=""
+    let version=false
+    match root {
+        .Object { keys,values } => {
+            if keys.len()!=3u64 { return false }
+            for j in 0u64..keys.len() {
+                if keys[j]=="version" { version=std.json.encode<std.json.Value>(values[j])=="1" }
+                else if keys[j]=="name" { name=json_text(values[j]) }
+                else if keys[j]=="extensions" {
+                    match values[j] {
+                        .List { items } => {
+                            if items.len()==0u64 || items.len()>40u64 { return false }
+                            for k in 0u64..items.len() {
+                                let data=std.json.encode<std.json.Value>(items[k])
+                                if !append_source(mut candidates,data,false) {
+                                    let cfg=recipe(data)
+                                    if cfg.len()!=33u64 { return false }
+                                    for old in candidates { if old.account_id==cfg[1u64] || std.text.eq_fold(old.name,cfg[2u64]) { return false } }
+                                    let p=provider(cfg[2u64],cfg[3u64])
+                                    p.account_id=cfg[1u64].clone()
+                                    p.manifest=data.clone()
+                                    candidates.push(move p)
+                                }
+                            }
+                        }
+                        _ => return false
+                    }
+                } else { return false }
+            }
+        }
+        _ => return false
+    }
+    if !version || name.len==0u64 || name!=std.text.trim(name) || name.len>50u64 || !clean_text(name) || candidates.len()==0u64 { return false }
+    db.available=move candidates
+    db.repo_name=name.clone()
+    db.repo_json=if custom { std.json.encode<std.json.Value>(root) } else { "" }
+    true
+}
+fn repo_rows(db: Library) -> Vec<Vec<str>> {
+    let result=empty()
+    for p in db.available {
+        let status=""
+        for installed in db.providers {
+            if std.text.eq_fold(installed.name,p.name) {
+                status=if installed.manifest==p.manifest { "Installed" } else { "Name in use" }
+            }
+        }
+        let name=p.name
+        let host=p.host
+        if p.account_id.len>0u64 {
+            for j in 0u64..account_count(db) {
+                let old=account_at(db,j)
+                let key=p.account_id
+                if old.id=="runtime-${key}" || std.text.eq_fold(name,old.name) {
+                    status="Name in use"
+                    if old.id=="runtime-${key}" && old.name==name && old.origin==db.origin {
+                        if old.manifest==p.manifest { status="Installed" }
+                        else if db.origin!="local" { status="Update" }
+                    }
+                }
+            }
+            result.push(fields("${name}\t${host}  ·  Sign-in, search, EPUB\t0\trepo\t${status}\t."))
+            continue
+        }
+        let count=p.links.len()
+        let kind=if count==0u64 { "Search" } else if p.search.len>0u64 { "Search + EPUB" } else if count==1u64 { "1 EPUB" } else { "${count} EPUBs" }
+        result.push(fields("${name}\t${host}  ·  ${kind}\t0\trepo\t${status}\t."))
+    }
+    for slot in 0u64..account_count(db) {
+        let source=account_at(db,slot)
+        if source.manifest.len>0u64 { continue }
+        let label=source.name
+        let status=if source.installed { "Installed" } else { "" }
+        result.push(fields("${label}\tLocal adapter · Account and EPUB editions\t0\taccount\t${status}\t."))
+    }
+    move result
+}
+
+// Rebuild the request from plain path components. Never forward a pasted URL.
+fn github_catalog(input: str) -> str {
+    let url=std.text.trim(input)
+    let web="https://github.com/"
+    let raw="https://raw.githubusercontent.com/"
+    let is_raw=url.starts_with(raw)
+    if url.len>1024u64 || (!is_raw && !url.starts_with(web)) { return "" }
+    let start=if is_raw { raw.len } else { web.len }
+    let end=if url.ends_with("/") { url.len-1u64 } else { url.len }
+    if end<=start { return "" }
+    let path=url[start..end].clone()
+    if path.contains("//") { return "" }
+    let parts=Vec.new<str>()
+    for part in path.split("/") {
+        if part.len==0u64 || part=="." || part==".." { return "" }
+        let bytes:[u8]=part
+        for b in bytes {
+            if !std.text.is_ascii_lower(b) && !(b>=65u8 && b<=90u8) && !std.text.is_ascii_digit(b) && b!=45u8 && b!=46u8 && b!=95u8 { return "" }
+        }
+        parts.push(part.clone())
+    }
+    let file=if url.ends_with("/accounts.json") { "accounts.json" } else { "catalog.json" }
+    let branch="HEAD"
+    if is_raw && parts.len()==4u64 && parts[3u64]==file { branch=parts[2u64].clone() }
+    else if !is_raw && parts.len()==5u64 && parts[2u64]=="blob" && parts[4u64]==file { branch=parts[3u64].clone() }
+    else if is_raw || parts.len()!=2u64 { return "" }
+    let owner=parts[0u64]
+    let repo=parts[1u64]
+    "${raw}${owner}/${repo}/${branch}/${file}"
+}
+fn finish_repo(mut db: Library,raw: str) needs { LibraryHost, std.sys.Fs } {
+    db.fetching_repo=false
+    db.rev+=1u64
+    if db.sheet!=73u64 { return }
+    if raw.len==0u64 { db.note="Could not fetch the selected catalog. Check the repository and connection."; return }
+    if !read_repo(mut db,raw,true) { db.note="Invalid catalog. The previous catalog is unchanged."; return }
+    db.origin=if db.fetching_origin.len>0u64 { db.fetching_origin.clone() } else { "local" }
+    db.sheet=0u64
+    db.browsing=true
+    db.note="GitHub catalog imported. Choose a source to install."
+    persist(mut db)
+}

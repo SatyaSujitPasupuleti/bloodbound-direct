@@ -1,0 +1,208 @@
+namespace room
+
+fn runtime_clear(mut db:Library) {
+    db.account.offered=empty()
+    db.account.pending=""
+    db.account.target=""
+}
+fn runtime_cancel(mut db:Library) needs { LibraryHost } {
+    if db.account.phase!=0u64 { let _=request(87u64,0u64,"") }
+    if db.account.phase==54u64 || db.account.pending.len>0u64 { stop_download(mut db) }
+    db.account.phase=0u64
+    db.account.pending=""
+    db.account.target=""
+}
+// Only non-secret fields cross this boundary. The native transport supplies
+// the approved origin, credentials and cookies after validating the site.
+fn account_payload(cfg:Vec<str>,phase:u64,body:str,english:bool) -> str {
+    if cfg.len()!=33u64 { return "" }
+    let path=""
+    let form=""
+    if phase==50u64 {
+        path=cfg[4u64].clone()
+        form=cfg[5u64].clone()
+    } else if phase==51u64 { path=cfg[6u64].clone() }
+    else if phase==52u64 { path=cfg[7u64].clone() }
+    else if phase==53u64 {
+        if body.len==0u64 || body.len>4998u64 { return "" }
+        path=cfg[13u64].clone()
+        let field=cfg[14u64]
+        form="${field}="
+        std.enc.push_percent(mut form,body,.Component)
+        let options=cfg[15u64]
+        form="${form}&${options}"
+        if english { let filter=cfg[16u64]; form="${form}&${filter}" }
+    } else if phase==54u64 {
+        let parts=fields(std.text.replace(body,"/","\t"))
+        if !clean_text(body) || parts.len()!=2u64 || !runtime_hash(parts[1u64]) { return "" }
+        let id=parts[0u64]
+        if id.len==0u64 || id.len>20u64 || num(id)==0u64 { return "" }
+        let bytes:[u8]=id
+        for c in bytes { if !std.text.is_ascii_digit(c) { return "" } }
+        let prefix=cfg[17u64]
+        let suffix=cfg[18u64]
+        path="${prefix}/${body}${suffix}"
+    } else { return "" }
+    "${path}\t${form}"
+}
+fn runtime_begin(mut db:Library,phase:u64,site:u64,body:str) needs { LibraryHost } {
+    let payload=account_payload(db.account.config,phase,body,db.account.english)
+    if site==0u64 || site>3u64 || payload.len==0u64 || request(phase+30u64,site,payload)==0u64 {
+        if phase==54u64 { stop_download(mut db) }
+        db.note=if phase==52u64 { "Sign-in cancelled or missing credentials." } else { "Could not start the account request." }
+        return
+    }
+    db.account.phase=phase
+    db.account.candidate=site
+    db.note=if phase<=51u64 { "Checking service availability…" } else if phase==52u64 { "Signing in…" } else if phase==53u64 { "Finding EPUB editions…" } else { "Requesting the selected edition…" }
+}
+fn runtime_unlock(mut db:Library) -> bool needs { LibraryHost } {
+    if db.account.site==0u64 { db.account.site=request(88u64,0u64,"") }
+    if db.account.site==0u64 { db.note="No unlocked session. Sign in under Extensions."; return false }
+    db.note="Session unlocked."
+    true
+}
+fn runtime_transfer(mut db:Library) needs { LibraryHost } {
+    let url=db.account.pending.clone()
+    db.account.pending=""
+    db.account.target=""
+    if url.len>0u64 && request(33u64,0u64,url)==1u64 {
+        db.busy=true
+        db.note="Downloading EPUB…"
+    } else { stop_download(mut db); db.note="Could not start the download." }
+}
+fn runtime_link(mut db:Library,raw:str) -> bool needs { LibraryHost } {
+    let host=source_host(db.account,db.account.site)
+    let link=std.text.trim(raw)
+    if host.len==0u64 || link.len==0u64 || !clean_text(link) || link.contains("\\") || link.contains(" ") || link.len>8100u64 { return false }
+    let url=link.clone()
+    if link.starts_with("//") { url="https:${link}" }
+    else if link.starts_with("/") { url="https://${host}${link}" }
+    else if !link.contains(":") { url="https://${host}/${link}" }
+    if !url.starts_with("https://") { return false }
+    let target=""
+    let rest=url[8u64..url.len].clone()
+    for part in rest.split("/") { target=part.clone(); break }
+    if !valid_host(target) || !link_ok(url,target) { return false }
+    for bad in ".internal .lan .home .arpa".split(" ") { if target.ends_with(bad) { return false } }
+    db.account.pending=url.clone()
+    if target==host { runtime_transfer(mut db) }
+    else {
+        db.account.target=target.clone()
+        db.note="This edition is hosted elsewhere. Review the destination below."
+    }
+    true
+}
+fn runtime_reply(mut db:Library,status:u64,raw:str) needs { LibraryHost, std.sys.Fs } {
+    let phase=db.account.phase
+    let site=db.account.candidate
+    db.account.phase=0u64
+    let obj=try { std.json.decode<std.json.Value>(raw)? } catch { std.json.Bad { .. } => std.json.Value.Null }
+    let success=runtime_scalar(obj,"success")
+    let cfg=db.account.config.clone()
+    let books=runtime_field(obj,cfg[22u64])
+    if phase==50u64 || phase==51u64 {
+        let ok=false
+        if phase==50u64 {
+            if status==400u64 && success=="0" && runtime_scalar(obj,"error")=="Access denied" {
+                runtime_begin(mut db,51u64,site,"")
+                return
+            }
+            ok=status==200u64 && (books is std.json.Value.List || runtime_field(obj,"success") is std.json.Value.Number || runtime_field(obj,"success") is std.json.Value.Bool)
+        } else if status==200u64 && success=="1" {
+            match runtime_field(obj,"domains") { .List { items } => ok=items.len()>0u64, _ => {} }
+        }
+        if ok { runtime_begin(mut db,52u64,site,"") }
+        else if source_host(db.account,site+1u64).len>0u64 { runtime_begin(mut db,50u64,site+1u64,"") }
+        else { db.note="No service passed the public check. No sign-in details were sent." }
+        return
+    }
+    if status!=200u64 || !(obj is std.json.Value.Object) || success=="0" || !(runtime_field(obj,"error") is std.json.Value.Null) {
+        if phase==54u64 { stop_download(mut db) }
+        db.note=if status>=300u64 && status<400u64 { "Redirect refused. Try signing in again." } else if status==429u64 { "Service limit reached. Try again later." } else if status==401u64 || status==403u64 || phase==52u64 { "Access denied. Check your account or sign in again." } else { "Request failed. Check the service, account and quota." }
+        return
+    }
+    if phase==52u64 {
+        let user=runtime_field(obj,cfg[19u64])
+        let id=num(runtime_scalar(user,cfg[20u64]))
+        let token=json_text(runtime_field(user,cfg[21u64]))
+        if id==0u64 || !clean_text(token) || token.len==0u64 { db.note="Invalid session returned."; return }
+        let saved=request(85u64,site,"${site}\t${id}\t${token}")
+        if saved==0u64 { db.note="Invalid session returned."; return }
+        db.account.site=site
+        db.account.enabled=true
+        db.note=if saved==1u64 { "Signed in. Session saved securely." } else { "Signed in for this launch only. Secure storage unavailable." }
+        persist(mut db)
+    } else if phase==53u64 && db.selected<db.order.len() {
+        db.account.offered=runtime_editions(db.books[db.order[db.selected]],books,db.account.english,cfg)
+        db.note=if !(books is std.json.Value.List) { "Invalid edition response." } else if db.account.offered.len()==0u64 { "No matching EPUB editions." } else { "Choose an edition to download." }
+    } else if phase==54u64 {
+        let url=json_text(runtime_field(runtime_field(obj,cfg[23u64]),cfg[24u64]))
+        if url.len==0u64 { url=json_text(runtime_field(obj,cfg[24u64])) }
+        for field in "url link".split(" ") {
+            if std.text.trim(url).len==0u64 { url=json_text(runtime_field(obj,field)) }
+        }
+        if !runtime_link(mut db,url) { stop_download(mut db); db.note="Missing or unsafe file link." }
+    }
+}
+fn runtime_poll(mut db:Library) needs { LibraryHost, std.sys.Fs } {
+    if db.account.phase==0u64 { return }
+    let status=request(86u64,0u64,"")
+    if status==0u64 { return }
+    let raw=disk(80u64)
+    db.rev+=1u64
+    runtime_reply(mut db,status,raw)
+}
+fn runtime_action(mut db:Library,op:u64,i:u64) needs { LibraryHost, std.sys.Fs } {
+    if op==13u64 {
+        let _=request(87u64,1u64,"")
+        db.account.site=0u64
+        db.account.candidate=0u64
+        db.account.english=true
+        return
+    }
+    if op==22u64 || op==20u64 || op==1u64 { runtime_cancel(mut db); runtime_clear(mut db); return }
+    if op==48u64 || op==47u64 { runtime_cancel(mut db); db.note="Request cancelled."; return }
+    if db.testing || db.busy || db.account.phase!=0u64 { return }
+    if db.sheet==4u64 {
+        if op==40u64 && db.account.site==0u64 { runtime_begin(mut db,50u64,1u64,"") }
+        if op==41u64 { let _=runtime_unlock(mut db) }
+        if op==42u64 {
+            db.account.site=0u64
+            runtime_clear(mut db)
+            db.note=if request(89u64,0u64,"")==1u64 { "Disconnected. Saved session removed." } else { "Disconnected. Saved session could not be removed." }
+        }
+        return
+    }
+    if db.sheet!=1u64 || !db.account.enabled || db.selected>=db.order.len() { return }
+    if db.account.pending.len>0u64 {
+        if op==46u64 { runtime_transfer(mut db) }
+        return
+    }
+    if op==44u64 {
+        db.account.english=!db.account.english
+        runtime_clear(mut db)
+        db.note="Select Find editions to apply the filter."
+        persist(mut db)
+    }
+    let b=db.books[db.order[db.selected]].clone()
+    let title=b[1u64]
+    let by=b[2u64]
+    let site=db.account.site
+    if op==43u64 {
+        runtime_clear(mut db)
+        db.saved_path=""
+        if !runtime_unlock(mut db) { return }
+        let active=db.account.site
+        runtime_begin(mut db,53u64,active,"${title} ${by}")
+    }
+    if op==45u64 && site>0u64 && i<db.account.offered.len() {
+        let folder=db.folder
+        let target=request(32u64,0u64,"${folder}\t${title}")
+        if target==2u64 { db.parent=1u64; db.sheet=15u64; db.note="Choose a folder, then select an edition again."; return }
+        if target!=1u64 { return }
+        db.saved_path=""
+        let refid=db.account.offered[i][0u64].clone()
+        runtime_begin(mut db,54u64,site,refid)
+    }
+}

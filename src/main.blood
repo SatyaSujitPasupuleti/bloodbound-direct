@@ -1,0 +1,126 @@
+namespace room
+@derive(Eq,Show) enum Msg {
+    Draft(str), Accounts, Submit, Act(u64,u64), Query(str), Title(str), Author(str), Add, Prev, Next, Menu, Close, Edit, Back
+}
+struct State {
+    offline: bool = false
+    direct: bool = true
+    db: Library
+    jackets: JacketPool
+    closing: bool = false
+    store_supported: bool = false
+    reduced: bool = false
+    close_start: u64 = 0
+    fold: f32 = 0.0
+    sheet: u64 = 0
+    draft: str = ""
+    art: Vec<ui.ImageId>
+    meta: Vec<str>
+    entries: Vec<Vec<str>>
+    selected: Vec<str>
+    filters: Vec<Vec<str>>
+    prefs: Vec<Vec<str>>
+    history: Vec<Vec<str>>
+    browsing: bool = false
+    custom_repo: bool = false
+    repo_name: str = ""
+    sources: Vec<Vec<str>>
+    editions: Vec<Vec<str>>
+    covers: Vec<ui.ImageId>
+    hero: ui.ImageId
+    upright: ui.ImageId
+    featured: ui.ImageId
+    featured_index: u64 = 0
+    featured_key: str = ""
+    tab: u64 = 0
+    chosen: u64 = 0
+    count: u64 = 0
+    first: u64 = 0
+    page: u64 = 0
+    columns: u64 = 3
+    compact_rail: bool = false
+    scroll_key: u64 = 0
+    filter: u64 = 0
+    revision: u64 = 0
+    op: u64 = 0
+    arg: u64 = 0
+    edit: bool = false
+    menu: bool = false
+    query: str = ""
+    title: str = ""
+    author: str = ""
+    value: str = ""
+}
+fn start() -> u8 needs { std.sys.Env, std.sys.Fs, ui.WindowHost, std.os.Libc, LibraryHost } {
+    let sh = ui.Window.open(1140.0, 800.0, "Bloodbound   ·   Reading Room", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { min_w_pt: 890.0, min_h_pt: 620.0 })
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    let serif=if std.os.target() is .Linux { "DejaVu Serif" } else { "Georgia" }
+    let _ = sh.font(ui.FACE_USER, serif, 0u8)
+    let _ = sh.font(ui.FACE_USER+1u8, serif, 2u8)
+    let pool=jacket_pool(jacket_folder())
+    let base=if env_value("BLOODBOUND_TEST").len>0u64 { env_value("BLOODBOUND_ART_TEST") } else { pool.folder.clone() }
+    if base.len>0u64 {
+        try { std.sys.Fs.create_dir_mode(base,448u32)? } catch { e => {} }
+        pool.art_folder="${base}/room-v1"
+        try { std.sys.Fs.create_dir_mode(pool.art_folder,448u32)? } catch { e => {} }
+    }
+    let art = Vec.with_capacity<ui.ImageId>(16u64)
+    art.push(room_material(mut sh,pool.art_folder,"felt.rgba"))
+    art.push(room_material(mut sh,pool.art_folder,"walnut.rgba"))
+    art.push(room_material(mut sh,pool.art_folder,"paper.rgba"))
+    art.push(rail_end(mut sh,false))
+    art.push(rail_end(mut sh,true))
+    let state = State { db: library(), jackets: move pool, art: move art, meta: Vec.new<str>(), entries: empty(), selected: Vec.new<str>(), filters: empty(), prefs: empty(), history: empty(), editions: empty(), sources: empty(), covers: Vec.new<ui.ImageId>(), upright: ui.ImageId.none(), featured: ui.ImageId.none(), hero: ui.ImageId.none() }
+    let scene = ui.Scene.new<Msg>(1140.0,800.0)
+    state.store_supported=request(62u64,0u64,"")==1u64
+    state.reduced=request(63u64,0u64,"")==1u64
+    if state.reduced { scene.prefer(.Reduced) }
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32,ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let text = ui.OutlineText { advance: 8.5 }
+    let running = true
+    while running {
+        sync(mut state,mut sh,mut scene)
+        let frame = scene.step_host(state,mut sh)
+        if !(frame is ui.engine.FrameKind.Idle) { let _ = sh.present(mut scene,frame,scene.wants_frame()) }
+        let events: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev,0,32)
+        running = sh.poll_inputs_with(16u64,mut events,mut scene,mut state,text,draw,on)
+    }
+    0u8
+}
+pub fn main() -> u8 { provide { std.sys.SystemEnv, std.sys.SystemFs, ui.WindowHost, std.os.Libc, LibraryHost } { start() } }
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    handle(mut s,msg,mut cmds)
+    move cmds
+}
+impl ui.App<Msg> for State {
+    fn draw(s:State,mut v:ui.View<Msg>) { room.draw(s,mut v) }
+    fn on(mut s:State,msg:Msg,mut cmds:ui.Cmds<Msg>) { handle(mut s,msg,mut cmds) }
+}
+fn handle(mut s:State,msg:Msg,mut cmds:ui.Cmds<Msg>) from {} {
+    if s.closing { return }
+    match msg {
+        .Draft(q) => s.draft = q.clone()
+        .Accounts => { s.op=23u64; s.arg=1u64; s.value=s.draft.clone() }
+        .Submit => { s.op = 23u64; s.arg=0u64; s.value = s.draft.clone() }
+        .Act(op,arg) => {
+            if op==28u64 || op==30u64 || op==32u64 { s.value=s.draft.clone() }
+            s.op = op; s.arg = arg; s.menu = false
+            if op == 1u64 || op == 10u64 { s.edit = false }
+            if op == 1u64 || op == 3u64 { s.scroll_key += 1u64 }
+            if op == 1u64 && arg == 1u64 {
+                cmds.focus(ui.key("room").child("desk").child("catalogue").child("bar").child("query"))
+            }
+        }
+        .Menu => s.menu = !s.menu
+        .Close => { if s.sheet>0u64 { s.op = 22u64; s.draft = "" } else { s.menu = false; s.edit = false; s.revision = 0u64 } }
+        .Edit => { if s.sheet>0u64 { s.op = 22u64 }; s.menu = false; s.edit = true; s.revision = 0u64 }
+        .Back => { s.menu = false; s.edit = false; s.revision = 0u64 }
+        .Prev => if s.count > 0u64 { s.op = 2u64; s.arg = (s.chosen+s.count-1u64)%s.count }
+        .Next => if s.count > 0u64 { s.op = 2u64; s.arg = (s.chosen+1u64)%s.count }
+        .Query(q) => { s.query = q.clone(); s.scroll_key += 1u64; s.op = 8u64; s.value = q.clone() }
+        .Title(t) => s.title = t.clone()
+        .Author(a) => s.author = a.clone()
+        .Add => if s.title.len > 0u64 { s.op = 11u64; s.value = "${s.title}\t${s.author}"; s.title = ""; s.author = "" }
+    }
+}

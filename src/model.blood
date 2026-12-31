@@ -1,0 +1,207 @@
+namespace room
+extern service LibraryHost {
+    fn mask(size:u64,bold:u64,text:[u8],mut dst:[u8]) -> u64 = "room_mask"
+    fn action(op: u64, arg: u64, text: [u8]) -> u64 = "room_action"
+    fn read(section: u64, index: u64, mut target: [u8]) -> u64 = "room_read"
+}
+fn request(op: u64, arg: u64, text: str) -> u64 needs { LibraryHost } {
+    // Compiled adapters also send raw titles through operation 32.
+    if op==32u64 {
+        let dest=download_destination(text)
+        if dest.len==0u64 { return 0u64 }
+        let data:[u8]=dest
+        return LibraryHost.action(op,arg,data)
+    }
+    let b = ui.engine.shell_bytes(text)
+    LibraryHost.action(op,arg,b.view_of())
+}
+fn num(s: str) -> u64 {
+    try { std.num.parse_u64(s)? } catch { std.Malformed { at: _ } => 0u64, std.Overflow {} => 0u64 }
+}
+fn empty() -> Vec<Vec<str>> { Vec.with_capacity<Vec<str>>(12u64) }
+fn rows(db: Library, section: u64, start: u64, end: u64) -> Vec<Vec<str>> needs { LibraryHost } {
+    let list = empty()
+    for i in start..end { list.push(row(db,section,i)) }
+    move list
+}
+fn picture(mut sh: ui.Window, mut pool:JacketPool, db: Library, i: u64, mode: u64,mut upright:ui.ImageId) -> ui.ImageId needs { LibraryHost, std.sys.Fs, ui.WindowHost, std.os.Libc } {
+    if mode==8u64 || mode==9u64 {
+        let w=if mode==8u64 {160u64} else {136u64}
+        let h=if mode==8u64 {396u64} else {268u64}
+        let key=db.books[i][0u64]
+        let id=if key.starts_with("-") { num(key[1u64..key.len]) } else { num(key) }
+        let title=db.books[i][1u64]
+        let folder=pool.art_folder
+        let file=if folder.len>0u64 && i<402u64 { "${folder}/${i}-${id}-${w}.rgba" } else { "" }
+        let cached=read_art(file,w*h*4u64)
+        if cached.len()>0u64 { return sh.upload_image(cached.view_of(),w,h) }
+        let surface=std.buf.filled<u8>(w*h*4u64,0u8)
+        let dst=std.buf.slice_mut<u8>(mut surface,0u64,w*h*4u64)
+        bind_book(mut dst,w,h,id,title)
+        store_art(file,std.buf.slice_u8(surface,0u64,w*h*4u64))
+        return sh.upload_image(std.buf.slice_u8(surface,0u64,w*h*4u64),w,h)
+    }
+    let pixels = std.buf.filled<u8>(1138176u64,0u8)
+    let view: [u8] = std.buf.slice_mut<u8>(mut pixels,0u64,1138176u64)
+    let n = LibraryHost.read(if mode==7u64 { 6u64 } else { mode },i,mut view)
+    if n==0u64 && !db.testing {
+        let job=book_jacket(db,i)
+        if fetch_jacket(mut pool,job,i==db.order[db.selected])==2u64 {
+            for item in pool.entries {
+                if item.key==job.key { return web_jacket(mut sh,item.data.view_of(),mode==7u64,mut upright) }
+            }
+        }
+    }
+    if n == 0u64 { return ui.ImageId.none() }
+    if mode==7u64 {
+        if upright.is_none() { upright=sh.upload_image(std.buf.slice_u8(pixels,0u64,n),360u64,540u64) }
+        return hardback(mut sh,std.buf.slice_u8(pixels,0u64,n),360u64,540u64) }
+    sh.upload_image(std.buf.slice_u8(pixels,0u64,n),360u64,540u64)
+}
+fn scroll_name(s: State) -> str { "items-${s.scroll_key}" }
+fn col_count(width:f32) -> u64 { std.num.max(2u64,((width-436.0)/164.0).to_u64()) }
+fn jacket_size(width:f32) -> f32 { std.num.min(148.0,(width-476.0)/col_count(width).to_f32()-26.0) }
+fn offset(s: State, w: ui.Scene<Msg>, width: f32) -> u64 {
+    if s.tab==0u64 || s.tab==3u64 || s.count==0u64 { return 0u64 }
+    let id = ui.key("room").child("desk").child("catalogue").child("panes").child("list").child(scroll_name(s))
+    let top = std.num.max(w.scroll_of(id),0.0)
+    let h = if s.tab==1u64 { 77.0 } else { jacket_size(width)*1.49+42.0 }
+    let cols = if s.tab==1u64 { 1u64 } else { col_count(width) }
+    let r = std.num.min((s.count-1u64)/cols,(top/h).to_u64())
+    if r<2u64 { 0u64 } else { (r-2u64)*cols }
+}
+fn sync(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs { LibraryHost, std.sys.Fs, ui.WindowHost, std.os.Libc } {
+    // Cancel work immediately, retaining the rendered spread only for the turn.
+    if s.closing {
+        let elapsed=request(13u64,0u64,"")-s.close_start
+        w.invalidate()
+        if elapsed<320u64 {
+            let t=elapsed.to_f32()/320.0
+            s.fold=t*t*(3.0-2.0*t)
+            return
+        }
+        s.closing=false
+        s.fold=0.0
+        s.revision=0u64
+    }
+    let close=s.op==22u64 && s.sheet==1u64 && !s.reduced
+    let rev = update(mut s.db,s.op,s.arg,s.value)
+    if close && s.db.sheet==0u64 {
+        s.op=0u64
+        s.arg=0u64
+        s.value=""
+        s.closing=true
+        s.close_start=request(13u64,0u64,"")
+        w.invalidate()
+        return
+    }
+    if finish_jackets(mut s.jackets) { s.db.rev+=1u64; rev=s.db.rev }
+    s.op = 0u64; s.arg = 0u64; s.value = ""
+    let width = w.vp().w
+    let compact=w.vp().h<690.0
+    let rail_size = std.num.max(6u64,std.num.min(22u64,((width-190.0)/64.0).to_u64()))
+    let from = offset(s,w,width)
+    let rows_in_view = (w.vp().h/77.0).to_u64()+5u64
+    let shelf_size = col_count(width)*((w.vp().h/(jacket_size(width)*1.49+42.0)).to_u64()+5u64)
+    if s.revision==rev {
+        if s.tab==0u64 && s.page==rail_size && compact==s.compact_rail { return }
+        if s.tab==1u64 && from==s.first && s.page==rows_in_view { return }
+        if s.tab==2u64 && from==s.first && s.page==shelf_size && s.columns==col_count(width) { return }
+        if s.tab==3u64 { return }
+    }
+    s.columns = col_count(width)
+    let last_tab = s.tab
+    let old_first = s.first
+    s.revision = rev
+    s.meta = row(s.db,0u64,0u64)
+    let old_sheet=s.sheet
+    s.sheet = num(s.meta[14u64])
+    if old_sheet!=s.sheet {
+        if s.sheet==2u64 { s.draft=s.meta[17u64].clone() }
+        else { s.draft="" }
+    }
+    if s.revision>0u64 && s.query.len==0u64 && s.meta.len()>13u64 { s.query = s.meta[12u64].clone() }
+    s.tab = num(s.meta[0u64]); s.filter = num(s.meta[1u64]); s.chosen = num(s.meta[2u64]); s.count = num(s.meta[3u64])
+    s.filters = rows(s.db,2u64,0u64,num(s.meta[4u64]))
+    s.prefs = rows(s.db,3u64,0u64,11u64)
+    s.browsing=s.tab==3u64 && s.db.browsing
+    s.custom_repo=s.db.repo_json.len>0u64
+    s.repo_name=s.db.repo_name.clone()
+    s.sources = if s.browsing { repo_rows(s.db) } else { rows(s.db,4u64,0u64,num(s.meta[6u64])) }
+    s.editions = s.db.account.offered.clone()
+    if s.edit || s.meta[5u64] == "0" { s.history = rows(s.db,5u64,0u64,num(s.meta[7u64])) }
+    let page = if s.tab == 0u64 { rail_size } else if s.tab==1u64 { rows_in_view } else { shelf_size }
+    s.page = page
+    s.first = if s.tab==0u64 { s.chosen / page * page } else { offset(s,w,width) }
+    if s.count > 0u64 { s.selected = row(s.db,1u64,s.chosen) }
+    let list = rows(s.db,1u64,s.first,std.num.min(s.first+page,s.count))
+    let reuse = (s.tab!=0u64 || compact==s.compact_rail) && s.tab==last_tab && old_first==s.first && s.covers.len()==list.len()
+    s.compact_rail=compact
+    if reuse {
+        for j in 0u64..list.len() {
+            if s.entries[j][0u64] != list[j][0u64] || s.entries[j][12u64]!=list[j][12u64] { reuse = false }
+        }
+    }
+    s.entries=move list
+    // Keep the flat cover pinned while opening details, even when the
+    // catalog scrolls. A matching visible row borrows the same texture.
+    let selected=s.count>0u64 && s.meta[5u64]=="1"
+    let index=if selected { s.db.order[s.chosen] } else { 0u64 }
+    let key=if selected { let id=s.selected[11u64]; let cover=s.selected[12u64]; "${id}/${cover}" } else { "" }
+    let same=selected && s.featured_index==index && s.featured_key==key
+    let rail=s.tab==0u64
+    let project=rail && s.sheet==0u64
+    let slot=if !rail && s.chosen>=s.first { s.chosen-s.first } else { s.entries.len() }
+    let inList=false
+    for img in s.covers {
+        if img.is_none() { continue }
+        if img==s.upright { inList=true }
+        if !reuse && !(same && img==s.upright) { sh.release_image(img) }
+    }
+    if !reuse { s.covers=Vec.with_capacity<ui.ImageId>(page) }
+    if !same {
+        if !inList && !s.upright.is_none() { sh.release_image(s.upright) }
+        if !s.featured.is_none() { sh.release_image(s.featured) }
+        s.featured=ui.ImageId.none()
+        s.upright=if slot<s.covers.len() { s.covers[slot] } else { ui.ImageId.none() }
+        s.featured_index=index
+        s.featured_key=key.clone()
+    }
+    let unused=ui.ImageId.none()
+    if selected {
+        if project && s.featured.is_none() {
+            s.featured=picture(mut sh,mut s.jackets,s.db,index,7u64,mut s.upright)
+        } else if s.upright.is_none() {
+            s.upright=picture(mut sh,mut s.jackets,s.db,index,6u64,mut unused)
+        }
+        if s.upright.is_none() && cover_state(mut s.jackets,s.db,index,true)==1u64 { s.selected.push("loading") }
+        for j in 0u64..s.entries.len() {
+            if reuse && !s.covers[j].is_none() { continue }
+            let img=ui.ImageId.none()
+            if j==slot { img=s.upright }
+            else if s.sheet==0u64 {
+                img=picture(mut sh,mut s.jackets,s.db,s.db.order[s.first+j],if !rail { 6u64 } else if compact { 9u64 } else { 8u64 },mut unused)
+            }
+            if !rail && img.is_none() && s.sheet==0u64 && cover_state(mut s.jackets,s.db,s.db.order[s.first+j],j==slot)==1u64 {
+                let entry=s.entries[j].clone()
+                entry.push("loading")
+                try { s.entries.set(j,move entry)? } catch { std.NotFound {} => assert false }
+            }
+            if reuse { try { s.covers.set(j,img)? } catch { std.NotFound {} => assert false } }
+            else { s.covers.push(img) }
+        }
+    }
+    // Warm the next visible spine first. Only one background transfer is
+    // active, so a cache completion advances the queue without another timer.
+    if selected && project && !s.db.testing && s.entries.len()>1u64 {
+        for step in 1u64..s.entries.len() {
+            let j=(s.chosen-s.first+step)%s.entries.len()
+            let next=s.db.order[s.first+j]
+            if request(68u64,next,"")==1u64 { continue }
+            if cover_state(mut s.jackets,s.db,next,false)==1u64 { break }
+        }
+    }
+    s.hero=if project && !s.featured.is_none() { s.featured } else { s.upright }
+    if s.meta[11u64] == "1" { w.prefer(.Instant) }
+    w.invalidate()
+}

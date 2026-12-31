@@ -1,0 +1,9 @@
+namespace room
+
+// The default build has no native account provider.
+fn adapter_count() -> u64 { 0u64 }
+fn adapter_id(slot:u64) -> str { "" }
+fn adapter_name(slot:u64) -> str { "" }
+fn adapter_host(slot:u64,site:u64) -> str { "" }
+fn adapter_poll(mut db:Library) needs { LibraryHost, std.sys.Fs } {}
+fn adapter_action(mut db:Library,op:u64,i:u64) needs { LibraryHost, std.sys.Fs } {}

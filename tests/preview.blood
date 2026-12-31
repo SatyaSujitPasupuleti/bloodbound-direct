@@ -1,0 +1,18 @@
+fn preview_search(mut sh: ui.Window,mut scene: ui.Scene<Msg>,mut state: State) needs { LibraryHost, std.sys.Fs, ui.WindowHost, std.os.Libc } {
+    state.db.ready="1"
+    state.op=1u64
+    state.arg=1u64
+    sync(mut state,mut sh,mut scene)
+    state.op=8u64
+    state.query="The Martian"
+    state.value=state.query.clone()
+    for tick in 0u64..2000u64 {
+        sync(mut state,mut sh,mut scene)
+        if state.count>0u64 && !state.hero.is_none() { break }
+        let _=request(12u64,0u64,"")
+    }
+    assert state.count>0u64 && !state.hero.is_none()
+    assert state.selected[11u64]=="OL17091839W"
+    let kind=scene.step_host(state,mut sh)
+    let _=sh.present(mut scene,kind,false)
+}

@@ -1,0 +1,289 @@
+fn profile_test() needs { LibraryHost, std.os.Libc, std.sys.Fs, std.sys.Env } {
+    assert request(2u64,0u64,"")==1u64
+    let scenario=env_value("BLOODBOUND_PROFILE_CASE")
+    if scenario=="locked" {
+        let protected_db=library()
+        let _=update(mut protected_db,10u64,0u64,"")
+        assert protected_db.ready=="locked" && protected_db.note.len>0u64
+        assert !save_profile(mut protected_db)
+        return
+    }
+    if scenario=="late" {
+        let stale=library()
+        assert stale.ready=="1"
+        let marker=env_value("BLOODBOUND_TEST_MARKER")
+        let signal:[u8]="ready"
+        try { std.sys.Fs.write_atomic(marker,signal)? } catch { e => assert false }
+        for i in 0u64..400u64 {
+            if disk(1u64).contains("First book") { break }
+            let _=request(12u64,0u64,"")
+        }
+        assert disk(1u64).contains("First book")
+        let _=update(mut stale,11u64,0u64,"Second book\tExample")
+        assert stale.ready=="locked" && stale.note.contains("Another session")
+        let _=update(mut stale,9u64,0u64,"")
+        assert !save_profile(mut stale)
+        return
+    }
+    if scenario=="first" || scenario=="retry" {
+        let writer=library()
+        assert writer.ready=="1"
+        let title=if scenario=="first" { "First book" } else { "Second book" }
+        let _=update(mut writer,11u64,0u64,"${title}\tExample")
+        assert writer.note.len==0u64 && disk(1u64).contains(title)
+        return
+    }
+    if scenario=="rollback" {
+        let importing=library()
+        let _=update(mut importing,11u64,0u64,"Existing\tFixture")
+        let before=disk(1u64)
+        assert before.len>0u64
+        let count=importing.books.len()
+        let next=importing.next_local
+        let _=update(mut importing,17u64,0u64,"")
+        let _=update(mut importing,23u64,0u64,env_value("BLOODBOUND_TEST_CSV"))
+        assert importing.sheet==17u64 && importing.note.contains("4 MB")
+        assert importing.books.len()==count && importing.next_local==next
+        assert importing.books[402u64][9u64]=="read" && disk(1u64)==before
+        let _=update(mut importing,22u64,0u64,"")
+        let _=update(mut importing,9u64,0u64,"")
+        let reopened=library()
+        assert reopened.choices[0u64]=="1" && reopened.books.len()==count
+        assert reopened.books[402u64][9u64]=="read"
+        return
+    }
+    assert kindle_valid("example@kindle.com") && !kindle_valid("example@notkindle.com") && !kindle_valid("example@kindle.com.example.org")
+    let db=library()
+    assert !db.testing && db.ready=="0"
+    let _ = update(mut db,10u64,0u64,"")
+    let _ = update(mut db,7u64,4u64,"")
+    let _ = update(mut db,4u64,0u64,"")
+    let _ = update(mut db,17u64,0u64,"")
+    let _ = update(mut db,23u64,0u64,"../tests/sample.csv")
+    assert db.sheet==0u64
+    let restored=library()
+    assert restored.ready=="1"
+    assert restored.books[0u64][7u64]=="1" && restored.books[0u64][10u64]=="4"
+    assert restored.books[402u64][1u64]=="Winter, Again" && restored.books[402u64][8u64]=="1"
+    assert restored.books[403u64][1u64]=="Another \"Book\"" && restored.books[403u64][9u64]=="currently-reading"
+    cover_cache_test()
+    search_test()
+    source_test()
+    repository_test()
+    github_test()
+    assert book_stem(" ... ")=="Book"
+    assert book_stem(" . A/B:C*D?E|. ")=="A-B-C-D-E-"
+    let long_name=std.text.with_capacity(208u64)
+    for i in 0u64..199u64 { std.text.push(mut long_name,"a") }
+    assert book_stem("${long_name}é")==long_name
+    assert draft_subject("C:\\Books\\Café.EPUB")=="Café"
+    assert search_url("https://example.org/find?old=1#x","A & B",false)=="https://example.org/find?q=A%20%26%20B"
+    assert search_url("https://example.org/s","A+B",true)=="https://example.org/s?i=digital-text&k=A%2BB"
+    assert catalog_query("ab")=="" && catalog_query("Café").ends_with("&q=Caf%C3%A9")
+    address_test()
+    let absent=library()
+    assert !absent.account.installed && !absent.account.enabled
+    assert num(row(absent,0u64,0u64)[6u64])==absent.providers.len()
+    let profile="profile\t1\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\nmissing-provider\t1\t0"
+    assert restore_profile(mut absent,profile)
+    assert absent.other_accounts.len()==1u64 && !absent.account.installed
+    assert save_profile(mut absent) && disk(1u64).contains("missing-provider\t1\t0")
+    adapter_tests()
+    mail_fixture()
+    bounded_import_test()
+    local_identity_test()
+}
+fn search_test() needs { LibraryHost, std.os.Libc, std.sys.Fs } {
+    let db=library()
+    db.tab=1u64
+    db.query="discard"
+    queue_search(mut db,100u64)
+    db.query="Unlisted"
+    queue_search(mut db,500u64)
+    assert take_search(mut db,1149u64)==""
+    assert take_search(mut db,1150u64).ends_with("q=Unlisted")
+    assert take_search(mut db,1151u64)==""
+    queue_search(mut db,1200u64)
+    db.tab=0u64
+    queue_search(mut db,1210u64)
+    assert take_search(mut db,2000u64)==""
+    db.tab=1u64
+    let payload="{\"docs\":[{\"title\":\"Unlisted\",\"key\":\"/works/OL123456789W\",\"author_name\":[\"Sample\"],\"cover_i\":42},{\"title\":\"Unlisted\",\"key\":\"/works/OL123456789W\"}]}"
+    assert merge_results(mut db,payload)
+    assert db.matches.len()==1u64
+    rebuild(mut db)
+    assert db.order.len()==1u64
+    let _=update(mut db,4u64,0u64,"")
+    let restored=library()
+    restored.tab=2u64
+    rebuild(mut restored)
+    let found=false
+    for i in restored.order {
+        if restored.books[i][11u64]=="OL123456789W" && restored.books[i][12u64]=="42" { found=true }
+    }
+    assert found
+    assert !merge_results(mut db,"<error>")
+}
+fn source_test() needs { LibraryHost, std.os.Libc, std.sys.Fs } {
+    let db=library()
+    assert db.providers.len()==1u64 && db.providers[0u64].enabled
+    assert !install(mut db,"{\"version\":1,\"name\":\"Bad\",\"host\":\"example.org\",\"search\":\"https://example.org.evil.org/\"}",false)
+    assert !install(mut db,"{\"version\":1,\"name\":\"Bad\",\"host\":\"example.org\",\"search\":\"https://example.org/\",\"enabled\":true}",false)
+    assert !install(mut db,"{\"version\":1,\"name\":\"Bad\",\"host\":\"example.org\",\"files\":{\"1342\":\"http://example.org/title\"}}",false)
+    assert !valid_host("host.local") && !valid_host("127.0.0.1") && !valid_host("name.localhost")
+    assert !link_ok("https://example.org@evil.org/book","example.org")
+    assert !link_ok("https://example.org:8888/book","example.org")
+    assert !link_ok("https://example.org#section","example.org")
+    assert link_ok("https://example.org/#section","example.org")
+    let _=update(mut db,14u64,0u64,"")
+    assert db.sheet==14u64
+    let _=update(mut db,23u64,0u64,"../tests/source.json")
+    assert db.providers.len()==2u64 && !db.providers[1u64].enabled
+    let _=update(mut db,14u64,0u64,"")
+    let _=update(mut db,23u64,0u64,"../tests/source.json")
+    assert db.providers.len()==2u64
+    let _=update(mut db,22u64,0u64,"")
+    let _=update(mut db,12u64,1u64,"")
+    let _=update(mut db,1u64,1u64,"")
+    assert edition(db,1u64)=="https://example.org/book.epub"
+    assert provider_row(db,1u64)[4u64]=="1"
+    let _=update(mut db,2u64,1u64,"")
+    assert provider_row(db,1u64)[4u64]=="2"
+    let _=update(mut db,20u64,2u64,"")
+    let _=update(mut db,15u64,0u64,"")
+    let folder=disk(41u64)
+    assert folder.len>0u64
+    let _=update(mut db,23u64,0u64,folder)
+    assert db.sheet==2u64 && db.folder==folder
+    let saved=library()
+    assert saved.providers.len()==2u64 && saved.providers[1u64].enabled && saved.folder==folder
+    let _=update(mut saved,16u64,0u64,"")
+    let _=update(mut saved,13u64,1u64,"")
+    let final_db=library()
+    assert final_db.folder.len==0u64 && final_db.providers.len()==1u64
+    assert !valid_epub("not an epub")
+}
+
+fn address_test() needs { LibraryHost, std.os.Libc, std.sys.Fs } {
+    let db=library()
+    let _=update(mut db,28u64,0u64,"example@kindle.com")
+    let loaded=library()
+    assert loaded.kindle=="example@kindle.com"
+    let _=update(mut loaded,28u64,0u64,"other@example.org")
+    assert loaded.kindle=="example@kindle.com"
+    let _=update(mut loaded,28u64,0u64,"")
+    let cleared=library()
+    assert cleared.kindle.len==0u64
+}
+fn mail_fixture() needs { LibraryHost, std.os.Libc, std.sys.Fs } {
+    let next=library()
+    let folder=disk(41u64)
+    let file="${folder}/Fixture.epub"
+    let present=try { let _=std.sys.Fs.lstat(file)?; true } catch { e => false }
+    if present {
+        next.kindle="reader@kindle.com"
+        compose_book(mut next,file,true)
+        assert next.note.starts_with("Unsent")
+        compose_book(mut next,file,true)
+        assert next.note.starts_with("Unsent")
+    }
+}
+
+fn repository_test() needs { LibraryHost, std.os.Libc, std.sys.Fs } {
+    let db=library()
+    assert db.available.len()==2u64 && db.repo_json.len==0u64
+    let _=update(mut db,14u64,0u64,"")
+    let _=update(mut db,23u64,0u64,"data/catalog.json")
+    assert db.browsing && db.repo_json.len>0u64 && db.providers.len()==1u64
+    let good=db.available[0u64].manifest.clone()
+    assert !read_repo(mut db,"{\"name\":\"Bad\",\"version\":1,\"extensions\":[${good},{}]}",true)
+    assert !read_repo(mut db,"{\"name\":\"Bad\",\"version\":1,\"extensions\":[${good},${good}]}",true)
+    assert db.available.len()==2u64 && db.repo_name=="Bloodbound Library"
+    let _=update(mut db,70u64,0u64,"")
+    let _=update(mut db,70u64,0u64,"")
+    let saved=library()
+    assert saved.repo_json.len>0u64 && saved.providers.len()==2u64 && !saved.providers[1u64].enabled
+    assert repo_rows(saved)[0u64][4u64]=="Installed"
+    let _=update(mut saved,72u64,0u64,"")
+    assert saved.repo_json.len==0u64 && saved.providers.len()==2u64
+    let _=update(mut saved,71u64,0u64,"")
+    let _=update(mut saved,13u64,1u64,"")
+    assert saved.providers.len()==1u64
+}
+
+fn github_test() needs { LibraryHost, std.os.Libc, std.sys.Fs } {
+    assert github_catalog(" https://github.com/Example/books-ui/ ")=="https://raw.githubusercontent.com/Example/books-ui/HEAD/catalog.json"
+    let target="https://raw.githubusercontent.com/org/repo/v1.0/catalog.json"
+    assert github_catalog("https://github.com/org/repo/blob/v1.0/catalog.json")==target
+    assert github_catalog(target)==target
+    for bad in "http://github.com/a/b https://github.com.evil.org/a/b https://github.com/a/.. https://github.com/a/b?token=x https://github.com/a/b/blob/main/code.js https://raw.githubusercontent.com/a/b/main/manifest.json https://github.com/a/%2f".split(" ") {
+        assert github_catalog(bad)==""
+    }
+    let db=library()
+    let _=update(mut db,20u64,73u64,"")
+    let _=update(mut db,23u64,0u64,"https://example.org/a/b")
+    assert !db.fetching_repo && db.sheet==73u64
+    db.fetching_repo=true
+    let _=update(mut db,22u64,0u64,"")
+    assert !db.fetching_repo && db.sheet==0u64
+    let _=update(mut db,20u64,73u64,"")
+    finish_repo(mut db,"{}")
+    assert db.sheet==73u64 && db.repo_json.len==0u64
+    finish_repo(mut db,disk(2u64))
+    assert db.sheet==0u64 && db.browsing && db.providers.len()==1u64 && db.repo_json.len>0u64
+    let _=update(mut db,72u64,0u64,"")
+}
+
+fn bounded_import_test() needs { LibraryHost, std.os.Libc, std.sys.Fs, std.sys.Env } {
+    let home=if std.os.target() is .Windows { env_value("LOCALAPPDATA") } else { env_value("HOME") }
+    let db=library()
+    let count=db.books.len()
+    let before=db.providers.len()
+    let path="${home}/size-test.json"
+    let bytes=std.bytes.Bytes.new()
+    let source="{\"version\":1,\"name\":\"Boundary\",\"host\":\"example.org\",\"search\":\"https://example.org/\"}"
+    bytes.resize(2000000u64,32u8)
+    bytes.copy_from_str(0u64,source,0u64,source.len)
+    try {
+        std.sys.Fs.write_atomic(path,bytes.view_of())?
+        use_path(mut db,14u64,path)
+        assert db.providers.len()==before+1u64
+        assert !install(mut db,"{\"version\":1,\"name\":\"Boundary \",\"host\":\"other.org\",\"search\":\"https://other.org/\"}",false)
+        bytes.resize(2000001u64,32u8)
+        std.sys.Fs.write_atomic(path,bytes.view_of())?
+        use_path(mut db,14u64,path)
+        assert db.note.starts_with("Choose a readable")
+        bytes.resize(16000001u64,32u8)
+        std.sys.Fs.write_atomic(path,bytes.view_of())?
+        assert !import_csv(mut db,path) && db.books.len()==count
+        bytes.resize(1u64,0u8)
+        std.sys.Fs.write_atomic(path,bytes.view_of())?
+        use_path(mut db,14u64,path)
+        assert db.note.starts_with("Invalid") && db.providers.len()==before+1u64
+    } catch { e => assert false }
+}
+
+fn local_identity_test() needs { LibraryHost, std.os.Libc, std.sys.Fs } {
+    let db=library()
+    let first=db.books.len()
+    add_book(mut db,"Transient","Fixture","read")
+    add_book(mut db,"Retained","Fixture","read")
+    change(mut db,first,9u64,"")
+    persist(mut db)
+    let restored=library()
+    add_book(mut restored,"New title","Fixture","to-read")
+    persist(mut restored)
+    let final=library()
+    let end=final.books.len()
+    assert final.books[end-2u64][1u64]=="Retained"
+    assert final.books[end-1u64][1u64]=="New title"
+    assert final.books[end-2u64][0u64]!=final.books[end-1u64][0u64]
+    // Simulate a profile already affected by the old allocator.
+    let old=final.books[end-2u64][0u64].clone()
+    change(mut final,end-1u64,0u64,old)
+    persist(mut final)
+    let repaired=library()
+    assert repaired.books.len()==end
+    assert repaired.books[end-2u64][0u64]!=repaired.books[end-1u64][0u64]
+    assert repaired.books[end-1u64][8u64]=="1"
+}

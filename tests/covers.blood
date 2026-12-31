@@ -1,0 +1,32 @@
+// No real HTTPS handle should be opened by these queue and file checks.
+fn cover_cache_test() needs { LibraryHost, std.sys.Fs, std.sys.Env } {
+    assert archive_cover("https://archive.org/a.jpg",0u64)
+    assert archive_cover("https://ia.example.archive.org/a.jpg",2u64)
+    assert !archive_cover("https://archive.org/a.jpg",3u64)
+    for url in "http://archive.org/a https://archive.org.evil.test/a https://badarchive.org/a https://archive.org:444/a https://archive.org".split(" ") {
+        assert !archive_cover(url,0u64)
+    }
+    let home=if std.os.target() is .Windows { env_value("LOCALAPPDATA") } else { env_value("HOME") }
+    assert home.len>0u64
+    let dir="${home}/cover-fixtures"
+    let job=jacket_request(42u64,false,true)
+    let other=jacket_request(42u64,true,false)
+    assert job.key!=other.key && other.url.ends_with("/42/pg42.cover.medium.jpg")
+    assert jacket_request(0u64,false,true).key==""
+    let jpg=try { std.sys.Fs.read_regular_bounded("blood-0.0.25/pkg/image/fixtures/jpeg/baseline.jpg",1100000u64)? } catch { e => return missing_fixture() }
+    save_jacket(dir,job.key,"bad")
+    assert read_jacket(dir,job.key).len()==0u64
+    save_jacket(dir,job.key,jpg.view_of())
+    let pool=jacket_pool(dir)
+    assert fetch_jacket(mut pool,job,false)==2u64
+    assert fetch_jacket(mut pool,job,true)==2u64 && pool.started==0u64
+    assert pool.entries.len()==1u64 && pool.entries[0u64].data.len()==jpg.len()
+    pool.background=other.clone()
+    assert fetch_jacket(mut pool,other,true)==1u64 && pool.started==0u64
+    pool.background=JacketRequest {}
+    remember(mut pool,other.key,std.bytes.Bytes.new())
+    assert fetch_jacket(mut pool,other,true)==0u64 && pool.started==0u64
+    for n in 0u64..41u64 { remember(mut pool,"fixture-${n}",std.bytes.Bytes.new()) }
+    assert pool.entries.len()==40u64 && pool.entries[0u64].key=="fixture-1"
+}
+fn missing_fixture() { assert false }

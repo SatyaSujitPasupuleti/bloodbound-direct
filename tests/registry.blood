@@ -1,0 +1,72 @@
+// Multi-adapter builds use the shared lifecycle contract. Each provider's
+// own offline tests also run separately in scripts/check-adapters.sh.
+fn adapter_tests() needs { LibraryHost, std.os.Libc, std.sys.Fs, std.sys.Env } {
+    let db=library()
+    let n=adapter_count()
+    assert n>0u64 && account_count(db)==n
+    let first=db.providers.len()
+    // Install backwards so that installation order cannot act as identity.
+    for j in 0u64..n {
+        let slot=n-1u64-j
+        let _=update(mut db,71u64,1u64,"")
+        let catalog=repo_rows(db)
+        let index=db.available.len()+slot
+        assert catalog[index][0u64]==adapter_name(slot)
+        let _=update(mut db,70u64,index,"")
+        assert db.account.slot==slot && db.account.installed && !db.account.enabled
+        let _=update(mut db,12u64,first,"")
+        assert db.account.enabled
+    }
+    let active=library()
+    for slot in 0u64..n {
+        let item=row(active,4u64,first+slot)
+        assert item[0u64]==adapter_name(slot) && item[2u64]=="1"
+        let _=update(mut active,77u64,first+slot,"")
+        assert active.sheet==4u64 && active.account.id==adapter_id(slot)
+        let _=update(mut active,22u64,0u64,"")
+    }
+    if env_value("BLOODBOUND_REGISTRY_TEST")=="1" {
+        assert n==2u64
+        for slot in 0u64..n {
+            let _=update(mut active,77u64,first+slot,"")
+            let _=update(mut active,40u64,0u64,"")
+            assert active.account.site==slot+1u64
+            let _=update(mut active,22u64,0u64,"")
+        }
+        let _=update(mut active,20u64,1u64,"")
+        let _=update(mut active,44u64,0u64,"")
+        assert !account_at(active,0u64).english && account_at(active,1u64).english
+        for slot in 0u64..n {
+            let _=update(mut active,43u64,slot,"")
+            assert active.account.phase!=0u64
+            let _=update(mut active,43u64,1u64-slot,"")
+            assert active.account.slot==slot
+            adapter_poll(mut active)
+            assert active.account.offered.len()==1u64
+            assert active.account.offered[0u64][1u64]==adapter_name(slot)
+            let _=update(mut active,45u64,0u64,"")
+            assert active.account.target==adapter_host(slot,slot+1u64)
+            let _=update(mut active,47u64,0u64,"")
+            let _=update(mut active,49u64,0u64,"")
+        }
+        let _=update(mut active,22u64,0u64,"")
+        let saved=library()
+        assert !account_at(saved,0u64).english && account_at(saved,1u64).english
+        assert account_at(saved,0u64).site==0u64 && account_at(saved,1u64).site==0u64
+    }
+    for slot in 0u64..n {
+        assert row(active,4u64,first)[0u64]==adapter_name(slot)
+        let _=update(mut active,13u64,first,"")
+        let restored=library()
+        assert !account_at(restored,slot).installed
+        if slot+1u64<n {
+            assert account_at(restored,slot+1u64).enabled
+            if env_value("BLOODBOUND_REGISTRY_TEST")=="1" {
+                let _=update(mut active,77u64,first,"")
+                let _=update(mut active,41u64,0u64,"")
+                assert active.account.site==2u64
+                let _=update(mut active,22u64,0u64,"")
+            }
+        }
+    }
+}

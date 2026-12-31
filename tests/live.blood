@@ -1,0 +1,29 @@
+fn live_check() needs { LibraryHost, std.sys.Fs, std.os.Libc } {
+    let db=library()
+    let _=update(mut db,1u64,1u64,"")
+    let _=update(mut db,8u64,0u64,"discard this")
+    let _=update(mut db,8u64,0u64,"The Martian")
+    for j in 0u64..700u64 {
+        let _=request(12u64,0u64,"")
+        poll_online(mut db)
+        if db.note!="Searching Open Library…" { break }
+    }
+    assert db.matches.len()>0u64
+    let book=db.books[db.matches[0u64]]
+    assert book[11u64]=="OL17091839W"
+    let cover=num(book[12u64])
+    assert cover>0u64
+    let pool=jacket_pool("")
+    let modern=jacket_request(cover,false,false)
+    let classic=jacket_request(1342u64,true,false)
+    assert fetch_jacket(mut pool,modern,true)==1u64
+    assert fetch_jacket(mut pool,classic,false)==1u64
+    for j in 0u64..1800u64 {
+        poll_online(mut db)
+        let _=finish_jackets(mut pool)
+        if pool.entries.len()==2u64 { break }
+        let _=request(12u64,0u64,"")
+    }
+    assert fetch_jacket(mut pool,modern,true)==2u64
+    assert fetch_jacket(mut pool,classic,true)==2u64
+}

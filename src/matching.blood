@@ -1,0 +1,144 @@
+namespace room
+
+fn runtime_field(obj: std.json.Value,key: str) -> std.json.Value {
+    try { obj.get(key)? } catch { std.NotFound {} => std.json.Value.Null }
+}
+fn runtime_scalar(obj: std.json.Value,key: str) -> str {
+    let v=runtime_field(obj,key)
+    match v {
+        .Str { value } => safe_name(value)
+        .Number { .. } => std.json.encode<std.json.Value>(v)
+        .Bool { value } => if value { "1" } else { "0" }
+        _ => ""
+    }
+}
+fn runtime_english(s: str) -> bool {
+    let name=std.text.lower(std.text.trim(s))
+    for code in "en|eng|english|en-us|en-gb|en-au|en-ca|english (us)|english (uk)".split("|") {
+        if name==code { return true }
+    }
+    false
+}
+fn runtime_fold(c:u32) -> u32 {
+    if c>=65281u32 && c<=65374u32 { return c-65248u32 }
+    if c<128u32 { return c }
+    let ch=std.text.from_scalar(c)
+    for group in "aàáâãäåāăą|cçćč|dďđ|eèéêëēėęě|iìíîïīį|lłľ|nñńň|oòóôõöøōő|rřŕ|sśšş|tťţ|uùúûüūůű|yýÿ|zżźž".split("|") {
+        if group.contains(ch) { return group.byte(0u64).to_u32() }
+    }
+    c
+}
+fn runtime_words(s: str,head: bool) -> Vec<str> {
+    let lower=std.text.lower(s)
+    let word=""
+    let parts=Vec.new<str>()
+    for raw: u32 in lower.chars() {
+        let c=runtime_fold(raw)
+        if c==39u32 || c==8217u32 || (c>=768u32 && c<=879u32) { continue }
+        if head && ":(;[–—".contains(std.text.from_scalar(c)) { break }
+        if c<=1114111u32 && (c<55296u32 || c>57343u32) && std.text.is_alphanumeric(std.text.Char(c)) {
+            std.text.push_scalar(mut word,c)
+        } else {
+            if word.len>0u64 { parts.push(word.clone()); word="" }
+            if c==38u32 { parts.push("and") }
+        }
+    }
+    if word.len>0u64 { parts.push(word.clone()) }
+    move parts
+}
+fn runtime_equal(a: Vec<str>,b: Vec<str>) -> bool {
+    if a.len()!=b.len() { return false }
+    for i in 0u64..a.len() { if a[i]!=b[i] { return false } }
+    true
+}
+fn runtime_score(book:Vec<str>,title:str,author:str,language:str,year:str,only:bool) -> u64 {
+    let english=runtime_english(language)
+    if only && !english { return 0u64 }
+    let full=runtime_words(book[1u64],false)
+    let base=runtime_words(book[1u64],true)
+    let candidate=runtime_words(title,false)
+    if base.len()==0u64 || candidate.len()==0u64 { return 0u64 }
+    let exact=runtime_equal(full,candidate) || runtime_equal(base,candidate)
+    let points=if exact { 100u64 } else { 50u64 }
+    if !exact {
+        if !runtime_equal(runtime_words(title,true),base) { return 0u64 }
+        for i in base.len()..candidate.len() {
+            let word=candidate[i]
+            if word.len<4u64 && valid_record(word) {
+                if i==base.len() { return 0u64 }
+                let marker=candidate[i-1u64]
+                if marker=="book" || marker=="part" || marker=="volume" || marker=="vol" { return 0u64 }
+            }
+            for bad in "summary guide workbook analysis collection omnibus trilogy bundle sequel box boxed".split(" ") {
+                if word==bad { return 0u64 }
+            }
+        }
+    }
+    let expected=runtime_words(book[2u64],false)
+    if expected.len()>0u64 {
+        let actual=runtime_words(author,false)
+        let first=expected[0u64].clone()
+        let last=expected[expected.len()-1u64].clone()
+        let surname=false
+        let given=false
+        for word in actual {
+            if word==last { surname=true }
+            if word==first || (word.len==1u64 && first.starts_with(word)) || (first.len==1u64 && word.starts_with(first)) { given=true }
+        }
+        expected.sort()
+        actual.sort()
+        if runtime_equal(expected,actual) { points+=20u64 }
+        else if surname && given && expected.len()>1u64 { points+=5u64 }
+        else { return 0u64 }
+    }
+    if english { points+=3u64 }
+    if year.len>0u64 && year==book[4u64] { points+=6u64 }
+    points
+}
+fn runtime_hash(hash:str) -> bool {
+    if hash.len==0u64 || hash.len>128u64 { return false }
+    let raw:[u8]=hash
+    for c in raw { if !std.text.is_ascii_alnum(c) && c!=45u8 && c!=95u8 { return false } }
+    true
+}
+fn runtime_editions(book:Vec<str>,list:std.json.Value,english:bool,cfg:Vec<str>) -> Vec<Vec<str>> {
+    let rows=empty()
+    match list {
+        .List { items } => {
+            for i in 0u64..std.num.min(50u64,items.len()) {
+                let item=items[i]
+                if std.text.lower(runtime_scalar(item,cfg[25u64]))!="epub" { continue }
+                let title=runtime_scalar(item,cfg[26u64])
+                let by=runtime_scalar(item,cfg[27u64])
+                let lang=runtime_scalar(item,cfg[28u64])
+                let year=runtime_scalar(item,cfg[29u64])
+                let points=runtime_score(book,title,by,lang,year,english)
+                let id=num(runtime_scalar(item,cfg[30u64]))
+                let hash=runtime_scalar(item,cfg[31u64])
+                if points==0u64 || id==0u64 || !runtime_hash(hash) { continue }
+                let refid="${id}/${hash}"
+                let label=title.clone()
+                for idx in 0u64..2u64 {
+                    let key=if idx==0u64 { cfg[27u64] } else { cfg[32u64] }
+                    let value=runtime_scalar(item,key)
+                    if value.len>0u64 && value!="0" { label="${label} · ${value}" }
+                }
+                let language=if runtime_english(lang) { "English" } else if lang.len==0u64 { "—" } else { lang.clone() }
+                let date=if year.len==0u64 || year=="0" { "—" } else { year.clone() }
+                let seen=false
+                let pos=rows.len()
+                for j in 0u64..rows.len() {
+                    if rows[j][0u64]==refid || (std.text.eq_fold(rows[j][1u64],label) && rows[j][3u64]==date && rows[j][4u64]==language) { seen=true; break }
+                    if pos==rows.len() && points>num(rows[j][2u64]) { pos=j }
+                }
+                if !seen {
+                    rows.push(fields("${refid}\t${label}\t${points}\t${date}\t${language}"))
+                    let at=rows.len()-1u64
+                    while at>pos { rows.swap(at,at-1u64); at-=1u64 }
+                }
+            }
+        }
+        _ => {}
+    }
+    move rows
+}

@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "name": "Fixture",
+  "extensions": [
+    {
+      "protocol": "form-cookie-editions-v1",
+      "id": "library",
+      "name": "Test Library",
+      "hosts": "library.example.org books.example.org",
+      "probe": "/api/search",
+      "probeForm": "message=philosophy&limit=1&page=1",
+      "fallback": "/api/domains",
+      "login": "/api/login",
+      "emailField": "email",
+      "passwordField": "password",
+      "locale": "language=en",
+      "idCookie": "reader",
+      "tokenCookie": "session",
+      "search": "/api/search",
+      "queryField": "message",
+      "searchForm": "page=1&limit=50&extensions%5B%5D=epub",
+      "englishForm": "languages%5B%5D=english",
+      "filePrefix": "/api/book",
+      "fileSuffix": "/file",
+      "userField": "user",
+      "idField": "id",
+      "tokenField": "sessionKey",
+      "resultsField": "books",
+      "fileField": "file",
+      "urlField": "downloadLink",
+      "formatField": "extension",
+      "titleField": "title",
+      "authorField": "author",
+      "languageField": "language",
+      "yearField": "year",
+      "bookIdField": "id",
+      "hashField": "hash",
+      "publisherField": "publisher"
+    }
+  ]
+}

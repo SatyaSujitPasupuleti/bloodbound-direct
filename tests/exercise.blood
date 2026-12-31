@@ -1,0 +1,147 @@
+fn click(mut w: ui.Scene<Msg>, mut s: State, x: f32, y: f32) {
+    w.input_with(mut s,.Move { x, y },draw,on)
+    w.input_with(mut s,.Down { x, y },draw,on)
+    w.input_with(mut s,.Up { x, y },draw,on)
+}
+fn send(mut w: ui.Scene<Msg>,mut s: State,mut sh: ui.Window,move msg: Msg) needs { LibraryHost, std.sys.Fs,ui.WindowHost } {
+    ui.dispatch_with(mut w,mut s,move msg,draw,on)
+    sync(mut s,mut sh,mut w)
+    let _ = w.step_with(s,mut sh,ui.OutlineText { advance: 8.5 },draw)
+}
+fn exercise(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State) needs { LibraryHost, std.sys.Fs, ui.WindowHost } {
+    s.reduced=true
+    w.prefer(.Instant)
+    let text = ui.OutlineText { advance: 8.5 }
+    sync(mut s,mut sh,mut w)
+    let _ = w.step_with(s,mut sh,text,draw)
+    if s.direct {
+        click(mut w,mut s,208.0,271.0)
+        sync(mut s,mut sh,mut w)
+        assert s.sheet==1u64
+        let _ = w.step_with(s,mut sh,text,draw)
+        click(mut w,mut s,821.0,61.0)
+        sync(mut s,mut sh,mut w)
+        assert s.sheet==0u64
+        let _ = w.step_with(s,mut sh,text,draw)
+    }
+    if s.direct {
+        for side in 0u64..4u64 {
+            send(mut w,mut s,mut sh,.Act(20u64,1u64))
+            click(mut w,mut s,450.0,210.0)
+            sync(mut s,mut sh,mut w)
+            assert s.sheet==1u64
+            let x:f32=if side==0u64 { 6.0 } else if side==1u64 { 884.0 } else { 445.0 }
+            let y:f32=if side==2u64 { 6.0 } else if side==3u64 { 614.0 } else { 310.0 }
+            click(mut w,mut s,x,y)
+            sync(mut s,mut sh,mut w)
+            assert s.sheet==0u64 && s.tab==0u64
+            let _ = w.step_with(s,mut sh,text,draw)
+        }
+    }
+    send(mut w,mut s,mut sh,.Act(20u64,1u64))
+    assert s.sheet==1u64
+    send(mut w,mut s,mut sh,.Close)
+    assert s.sheet==0u64
+    send(mut w,mut s,mut sh,.Act(20u64,2u64))
+    assert s.sheet==2u64
+    if s.direct {
+        send(mut w,mut s,mut sh,.Act(15u64,0u64))
+        assert s.sheet==15u64
+        send(mut w,mut s,mut sh,.Close)
+        assert s.sheet==2u64
+    }
+    send(mut w,mut s,mut sh,.Close)
+    assert s.count==402u64
+    click(mut w,mut s,270.0,535.0)
+    sync(mut s,mut sh,mut w)
+    assert s.chosen==2u64
+    let _ = w.step_with(s,mut sh,text,draw)
+    send(mut w,mut s,mut sh,.Menu)
+    assert s.menu
+    click(mut w,mut s,575.0,142.0)
+    sync(mut s,mut sh,mut w)
+    let _ = w.step_with(s,mut sh,text,draw)
+    assert !s.menu && s.chosen==0u64 && s.count<402u64
+    send(mut w,mut s,mut sh,.Prev)
+    assert s.chosen+1u64==s.count
+    send(mut w,mut s,mut sh,.Next)
+    assert s.chosen==0u64
+    send(mut w,mut s,mut sh,.Act(1u64,1u64))
+    assert s.count==402u64
+    w.input_with(mut s,.Wheel { x: 155.0,y: 320.0,dy: 800.0 },draw,on)
+    sync(mut s,mut sh,mut w)
+    assert s.first>0u64
+    let _ = w.step_with(s,mut sh,text,draw)
+    send(mut w,mut s,mut sh,.Query("Fourth Wing"))
+    assert s.first==0u64
+    assert s.count>0u64 && s.entries[0u64][1u64]=="Fourth Wing"
+    let visibleCover=s.hero
+    if s.direct {
+        assert !visibleCover.is_none() && visibleCover==s.covers[0u64]
+        click(mut w,mut s,763.0,556.0)
+        sync(mut s,mut sh,mut w)
+        assert s.sheet==1u64 && s.selected[1u64]=="Fourth Wing"
+        assert s.hero==visibleCover
+        send(mut w,mut s,mut sh,.Close)
+        assert s.tab==1u64 && s.sheet==0u64 && s.selected[1u64]=="Fourth Wing"
+    }
+    click(mut w,mut s,580.0,557.0)
+    sync(mut s,mut sh,mut w)
+    assert s.entries[0u64][7u64]=="1"
+    send(mut w,mut s,mut sh,.Act(5u64,0u64))
+    send(mut w,mut s,mut sh,.Act(1u64,2u64))
+    assert s.count==1u64
+    send(mut w,mut s,mut sh,.Act(3u64,1u64))
+    assert s.count==1u64
+    send(mut w,mut s,mut sh,.Act(6u64,0u64))
+    assert s.count==0u64
+    send(mut w,mut s,mut sh,.Act(3u64,2u64))
+    assert s.count==1u64
+    send(mut w,mut s,mut sh,.Act(3u64,4u64))
+    assert s.count==1u64
+    send(mut w,mut s,mut sh,.Act(1u64,0u64))
+    assert s.count==401u64
+    send(mut w,mut s,mut sh,.Act(1u64,3u64))
+    assert s.sources.len()>=1u64
+    if s.direct {
+        assert s.sources[0u64][3u64]=="gutenberg" && s.sources[0u64][2u64]=="1"
+        assert s.sources.len()==s.db.providers.len()
+        if s.db.account.id.len>0u64 {
+            send(mut w,mut s,mut sh,.Act(71u64,1u64))
+            let index=s.db.available.len()
+            send(mut w,mut s,mut sh,.Act(70u64,index))
+            let slot=s.sources.len()-1u64
+            assert s.sources[slot][3u64]=="account" && s.sources[slot][2u64]=="0"
+            send(mut w,mut s,mut sh,.Act(77u64,slot))
+            assert s.sheet==4u64 && s.meta[18u64]=="" && s.meta[19u64]=="0"
+            send(mut w,mut s,mut sh,.Close)
+            send(mut w,mut s,mut sh,.Act(12u64,slot))
+            assert s.sources[slot][2u64]=="1"
+            send(mut w,mut s,mut sh,.Act(13u64,slot))
+            assert !s.db.account.installed
+        }
+        send(mut w,mut s,mut sh,.Act(12u64,0u64))
+        assert s.sources[0u64][2u64]=="0"
+        send(mut w,mut s,mut sh,.Act(12u64,0u64))
+        send(mut w,mut s,mut sh,.Act(14u64,0u64))
+        assert s.sheet==14u64
+        send(mut w,mut s,mut sh,.Close)
+    } else { assert s.sources.len()>=2u64 }
+    send(mut w,mut s,mut sh,.Edit)
+    assert s.history.len()==1u64
+    send(mut w,mut s,mut sh,.Act(21u64,0u64))
+    assert s.history.len()==0u64
+    send(mut w,mut s,mut sh,.Title("Another book"))
+    send(mut w,mut s,mut sh,.Author("An Author"))
+    send(mut w,mut s,mut sh,.Add)
+    assert s.history.len()==1u64 && s.history[0u64][1u64]=="An Author"
+    send(mut w,mut s,mut sh,.Back)
+    send(mut w,mut s,mut sh,.Act(1u64,0u64))
+    send(mut w,mut s,mut sh,.Edit)
+    send(mut w,mut s,mut sh,.Back)
+    assert s.covers.len()==s.entries.len()
+    send(mut w,mut s,mut sh,.Act(1u64,2u64))
+    w.invalidate()
+    let kind = w.step_with(s,mut sh,text,draw)
+    let _ = sh.present(mut w,kind,false)
+}

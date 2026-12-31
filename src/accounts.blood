@@ -1,0 +1,143 @@
+namespace room
+
+// Only the installation and preference flags belong in the profile.
+struct AccountSource {
+    config: Vec<str> = Vec.new<str>()
+    manifest: str = ""
+    origin: str = ""
+    slot: u64 = 0
+    id: str
+    name: str
+    installed: bool = false
+    enabled: bool = false
+    english: bool = true
+    site: u64 = 0
+    candidate: u64 = 0
+    phase: u64 = 0
+    offered: Vec<Vec<str>>
+    pending: str = ""
+    target: str = ""
+}
+
+// The active provider owns the single request and confirmation UI. Other
+// providers keep their session state here, keyed by session-local slots.
+fn account_count(db:Library) -> u64 {
+    if db.account.id.len==0u64 { 0u64 } else { db.parked.len()+1u64 }
+}
+fn account_at(db:Library,slot:u64) -> AccountSource {
+    if db.account.slot==slot { return db.account.clone() }
+    for item in db.parked { if item.slot==slot { return item.clone() } }
+    assert false
+    db.account.clone()
+}
+fn select_account(mut db:Library,slot:u64) -> bool {
+    if slot>=account_count(db) { return false }
+    if slot==db.account.slot { return true }
+    if db.busy || db.account.phase!=0u64 || db.account.pending.len>0u64 || db.account.target.len>0u64 || db.account.offered.len()>0u64 { return false }
+    for j in 0u64..db.parked.len() {
+        if db.parked[j].slot==slot {
+            let selected=db.parked[j].clone()
+            let previous=db.account.clone()
+            try { db.parked.set(j,move previous)? } catch { std.NotFound {} => return false }
+            db.account=move selected
+            return true
+        }
+    }
+    false
+}
+fn installed_slot(db:Library,index:u64) -> u64 {
+    let row_index=db.providers.len()
+    for slot in 0u64..account_count(db) {
+        if account_at(db,slot).installed {
+            if index==row_index { return slot }
+            row_index+=1u64
+        }
+    }
+    account_count(db)
+}
+fn register_accounts(mut db:Library) {
+    for slot in 0u64..adapter_count() {
+        let id=adapter_id(slot)
+        let name=adapter_name(slot)
+        assert account_id_valid(id) && clean_text(name) && name.len>0u64 && name.len<=50u64
+        assert std.text.trim(name)==name && !std.text.eq_fold(name,db.providers[0u64].name)
+        for prior in 0u64..slot {
+            assert !std.text.eq_fold(id,adapter_id(prior)) && !std.text.eq_fold(name,adapter_name(prior))
+        }
+        let source=AccountSource { slot:slot,id:id.clone(),name:name.clone(),offered:empty() }
+        if slot==0u64 { db.account=move source } else { db.parked.push(move source) }
+    }
+}
+fn account_action(mut db:Library,op:u64,i:u64) needs { LibraryHost, std.sys.Fs } {
+    if account_count(db)==0u64 { return }
+    if op==70u64 && db.browsing && i>=db.available.len() {
+        if i-db.available.len()>=adapter_count() { return }
+        if !select_account(mut db,i-db.available.len()) || db.account.installed { return }
+        db.account.installed=true
+        db.account.enabled=false
+        db.browsing=false
+        db.note="Installed and off. Manage the account or turn on this source."
+        persist(mut db)
+        return
+    }
+    if op==12u64 || op==13u64 || op==77u64 {
+        let slot=installed_slot(db,i)
+        if !select_account(mut db,slot) { return }
+        if op==77u64 { db.sheet=4u64; return }
+        source_action(mut db,48u64,0u64)
+        db.note=""
+        db.account.offered=empty()
+        if op==13u64 {
+            if db.account.manifest.len>0u64 {
+                db.account.site=0u64
+                let cleared=clear_installation(db.account)
+                if cleared==0u64 { db.note="Could not clear the saved session. Disconnect before removing."; return }
+                let last=account_count(db)-1u64
+                if last==0u64 { db.account=AccountSource { id:"",name:"",offered:empty() } }
+                else {
+                    if slot!=last && !select_account(mut db,last) { return }
+                    for j in 0u64..db.parked.len() {
+                        if db.parked[j].slot==slot || slot==last {
+                            let previous=try { db.parked.remove(j)? } catch { std.NotFound {} => return }
+                            if slot==last { db.account=move previous }
+                            else { db.account.slot=slot; db.account.site=0u64 }
+                            break
+                        }
+                    }
+                }
+                db.note=if cleared==2u64 { "Removed. Credential storage unavailable. A saved session may remain." } else { "Account removed." }
+                persist(mut db)
+                return
+            }
+            source_action(mut db,13u64,i)
+            db.account.installed=false
+            db.account.enabled=false
+            db.note="Removed from Installed. Saved credentials are unchanged."
+        } else { db.account.enabled=!db.account.enabled }
+        persist(mut db)
+        return
+    }
+    if op==43u64 || op==44u64 {
+        if db.sheet!=1u64 || i>=account_count(db) { return }
+        let source=account_at(db,i)
+        if !source.installed || !source.enabled || !select_account(mut db,i) { return }
+    }
+    if !db.account.installed { return }
+    if op==49u64 && !db.busy && db.account.phase==0u64 && db.account.target.len==0u64 {
+        db.account.offered=empty()
+        return
+    }
+    if op==1u64 || op==20u64 || op==22u64 || (op>=40u64 && op<=48u64) {
+        source_action(mut db,op,i)
+    }
+}
+
+fn account_id_valid(id:str) -> bool {
+    if id.len==0u64 || id.len>64u64 { return false }
+    for reserved in "profile adapter downloads source repo kindle".split(" ") {
+        if id==reserved { return false }
+    }
+    let bytes:[u8]=id
+    for c in bytes { if !std.text.is_ascii_alnum(c) && c!=45u8 { return false } }
+    true
+}

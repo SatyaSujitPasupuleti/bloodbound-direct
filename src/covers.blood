@@ -1,0 +1,136 @@
+namespace room
+
+// Only public catalog IDs become filenames. User searches stay in memory.
+struct JacketRequest {
+    key: str = ""
+    url: str = ""
+    persist: bool = false
+    redirects: u64 = 0
+}
+struct JacketBytes {
+    key: str
+    data: std.bytes.Bytes
+}
+struct JacketPool {
+    art_folder:str = ""
+    folder: str
+    visible: JacketRequest
+    background: JacketRequest
+    entries: Vec<JacketBytes>
+    started: u64 = 0
+}
+fn jacket_pool(folder:str) -> JacketPool {
+    JacketPool { folder:folder.clone(), visible:JacketRequest {}, background:JacketRequest {}, entries:Vec.new<JacketBytes>() }
+}
+fn env_value(name:str) -> str needs { std.sys.Env } {
+    match std.sys.Env.var_non_empty(name) { .Some { value } => value.clone(), _ => "" }
+}
+fn jacket_folder() -> str needs { std.sys.Env, std.sys.Fs } {
+    if env_value("BLOODBOUND_TEST").len>0u64 { return "" }
+    let home=env_value("HOME")
+    let base=if std.os.target() is .Windows { env_value("LOCALAPPDATA") }
+        else if std.os.macos() && home.len>0u64 { "${home}/Library/Caches" }
+        else {
+            let xdg=env_value("XDG_CACHE_HOME")
+            if xdg.starts_with("/") { xdg.clone() } else if home.len>0u64 { "${home}/.cache" } else { "" }
+        }
+    if base.len==0u64 { return "" }
+    if std.os.target() is .Linux {
+        try { std.sys.Fs.create_dir_mode(base,448u32)? } catch { e => {} }
+    }
+    "${base}/Bloodbound-Covers"
+}
+fn jacket_request(id:u64,classic:bool,persist:bool) -> JacketRequest {
+    if id==0u64 || id>9223372036854775807u64 { return JacketRequest {} }
+    if classic {
+        return JacketRequest { key:"pg-${id}", url:"https://www.gutenberg.org/cache/epub/${id}/pg${id}.cover.medium.jpg",persist }
+    }
+    JacketRequest { key:"ol-${id}", url:"https://covers.openlibrary.org/b/id/${id}-M.jpg?default=false",persist }
+}
+fn book_jacket(db:Library,i:u64) -> JacketRequest {
+    let classic=i<402u64 && num(db.books[i][0u64])>0u64
+    let id=num(db.books[i][if classic { 0u64 } else { 12u64 }])
+    jacket_request(id,classic,i<13u64)
+}
+fn usable_jpeg(bytes:[u8]) -> bool {
+    if bytes.len<4u64 || bytes.len>1100000u64 || bytes[0u64]!=255u8 || bytes[1u64]!=216u8 { return false }
+    let img=try { image.jpeg_decode(bytes,image.Caps { max_pixels:1200000u64 },8u32)? } catch { e => return false }
+    img.w>=20u32 && img.h>=20u32
+}
+fn read_jacket(folder:str,key:str) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let data=try { std.sys.Fs.read_regular_bounded_nofollow("${folder}/${key}.jpg",1100000u64)? } catch { e => return std.bytes.Bytes.new() }
+    if !usable_jpeg(data.view_of()) { return std.bytes.Bytes.new() }
+    move data
+}
+fn save_jacket(folder:str,key:str,bytes:[u8]) needs { std.sys.Fs } {
+    try { std.sys.Fs.create_dir_mode(folder,448u32)? } catch { e => {} }
+    try { std.sys.Fs.write_atomic("${folder}/${key}.jpg",bytes)? } catch { e => {} }
+}
+fn remember(mut pool:JacketPool,key:str,move data:std.bytes.Bytes) {
+    if pool.entries.len()>=40u64 { try { let _=pool.entries.remove(0u64)? } catch { std.NotFound {} => return } }
+    pool.entries.push(JacketBytes { key:key.clone(),data:move data })
+}
+// The native host owns only two asynchronous HTTPS handles. Blood chooses
+// their URLs, suppresses duplicate requests and replaces stale selections.
+fn fetch_jacket(mut pool:JacketPool,job:JacketRequest,selected:bool) -> u64 needs { LibraryHost, std.sys.Fs } {
+    if job.key.len==0u64 { return 0u64 }
+    for item in pool.entries {
+        if item.key==job.key { return if item.data.len()>0u64 { 2u64 } else { 0u64 } }
+    }
+    if pool.background.key==job.key || pool.visible.key==job.key { return 1u64 }
+    if job.persist && pool.folder.len>0u64 {
+        let data=read_jacket(pool.folder,job.key)
+        if data.len()>0u64 { remember(mut pool,job.key,move data); return 2u64 }
+    }
+    if !selected && pool.background.key.len>0u64 { return 1u64 }
+    if selected { pool.visible=JacketRequest {} }
+    if request(if selected { 64u64 } else { 66u64 },0u64,job.url)==0u64 { return 0u64 }
+    if selected { pool.visible=job.clone() } else { pool.background=job.clone() }
+    pool.started+=1u64
+    1u64
+}
+// Redirects are anonymous and bounded independently on each cover lane.
+fn archive_cover(url:str,hops:u64) -> bool {
+    if hops>=3u64 || url.len>=4096u64 || !url.starts_with("https://") { return false }
+    let rest=url[8u64..url.len].clone()
+    if !rest.contains("/") { return false }
+    for host in rest.split("/") {
+        return valid_host(host) && (host=="archive.org" || host.ends_with(".archive.org")) && link_ok(url,host)
+    }
+    false
+}
+fn finish_jackets(mut pool:JacketPool) -> bool needs { LibraryHost, std.sys.Fs } {
+    let changed=false
+    for lane in 11u64..13u64 {
+        let pending=if lane==11u64 { pool.visible.key.len>0u64 } else { pool.background.key.len>0u64 }
+        if !pending { continue }
+        let status=request(69u64,lane,"")
+        if status==0u64 { continue }
+        let job=if lane==11u64 { pool.visible.clone() } else { pool.background.clone() }
+        if status==2u64 {
+            let buffer=std.bytes.Bytes.zeroed(4096u64)
+            let dest=buffer.slice_mut(0u64,4096u64)
+            let count=LibraryHost.read(lane+2u64,0u64,mut dest)
+            buffer.truncate(count)
+            let url=std.text.from_utf8_lossy(buffer.view_of())
+            if archive_cover(url,job.redirects) && request(if lane==11u64 { 64u64 } else { 66u64 },0u64,url)==1u64 {
+                if lane==11u64 { pool.visible.redirects+=1u64 } else { pool.background.redirects+=1u64 }
+                continue
+            }
+        }
+        if lane==11u64 { pool.visible=JacketRequest {} } else { pool.background=JacketRequest {} }
+        let data=std.bytes.Bytes.zeroed(1100000u64)
+        let target=data.slice_mut(0u64,1100000u64)
+        let size=LibraryHost.read(lane,0u64,mut target)
+        data.truncate(size)
+        if !usable_jpeg(data.view_of()) { data=std.bytes.Bytes.new() }
+        else if job.persist && pool.folder.len>0u64 { save_jacket(pool.folder,job.key,data.view_of()) }
+        remember(mut pool,job.key,move data)
+        changed=true
+    }
+    changed
+}
+fn cover_state(mut pool:JacketPool,db:Library,i:u64,selected:bool) -> u64 needs { LibraryHost, std.sys.Fs } {
+    if db.testing { return 0u64 }
+    fetch_jacket(mut pool,book_jacket(db,i),selected)
+}

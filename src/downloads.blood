@@ -1,0 +1,304 @@
+namespace room
+// A few transports append CR/LF or NUL padding after the ZIP comment.
+// Accept at most 64 padding bytes, only at a declared end of central directory.
+// Never strip a valid comment or search for a second archive inside the book.
+fn epub_end(data:[u8]) -> u64 {
+    let n=data.len()
+    if n<22u64 || n>64000000u64 { return n }
+    let tail=n
+    while tail>0u64 && n-tail<64u64 {
+        let c=data[tail-1u64]
+        if c!=0u8 && c!=10u8 && c!=13u8 { break }
+        tail-=1u64
+    }
+    if tail==n { return n }
+    let pos=n-22u64
+    while n-pos<=65621u64 {
+        if std.bytes.load_u32_le(data,pos)==0x06054b50u32 {
+            let end=pos+22u64+std.bytes.load_u16_le(data,pos+20u64).to_u64()
+            if end>=tail && end<=n { return end }
+        }
+        if pos==0u64 { break }
+        pos-=1u64
+    }
+    n
+}
+fn archive_error(e:zip.Error) -> str {
+    match e {
+        .Truncated => "ZIP truncated. Retry the download."
+        .Malformed => "ZIP directory or header is inconsistent."
+        .DuplicateEntry => "ZIP has duplicate file names."
+        .InvalidName { .. } => "ZIP has an invalid file name."
+        .Overlap => "ZIP has overlapping files."
+        .Unsupported { feature } => match feature {
+            .Encrypted => "ZIP is encrypted."
+            .CompressionMethod { method } => "Unsupported ZIP compression method ${method}."
+            .UnsupportedFlags { bits } => "Unsupported ZIP flags ${bits}."
+            .SplitArchive => "Split ZIP is unsupported."
+            .EnhancedDeflate => "ZIP enhanced deflate flag (16)."
+            .PatchedData => "ZIP patched data flag (32)."
+        }
+        .SizeMismatch => "ZIP size mismatch."
+        .CrcMismatch => "ZIP checksum mismatch."
+        .Missing => "Missing ZIP entry."
+        _ => "ZIP exceeds safety limits."
+    }
+}
+fn valid_epub(data: [u8]) -> bool {
+    epub_problem(data).len==0u64
+}
+// Never display a server response, signed URL or account identifier.
+fn epub_problem(data:[u8]) -> str {
+    let unused=std.bytes.Bytes.with_capacity(0u64)
+    validate_book(data,false,mut unused)
+}
+fn validate_book(data:[u8],repair:bool,mut fixed:std.bytes.Bytes) -> str {
+    if data.len()<2u64 { return "Empty download. Retry the edition." }
+    if data[0u64]!=80u8 || data[1u64]!=75u8 {
+        let end=if data.len()>512u64 { 512u64 } else { data.len() }
+        for i in 0u64..end {
+            let c=data[i]
+            if c==32u8 || c==9u8 || c==10u8 || c==13u8 { continue }
+            if c==60u8 { return "Source returned a web page. Check sign-in and download limits." }
+            if c==123u8 || c==91u8 { return "Source returned a message. Check your account or try another edition." }
+            if c==37u8 { return "Source returned a different format. Try another EPUB edition." }
+            break
+        }
+        return "Download is not an EPUB archive. Try another edition."
+    }
+    let opts=zip.Options { max_archive_bytes:64000000u64,max_inflate_bytes:1000000u64 }
+    let end=epub_end(data)
+    let archive=try { zip.Archive.from_bytes_with(data[0u64..end],opts)? } catch { e => {
+        let message=archive_error(e)
+        if repair && legacy_error(e) { return checked_repair(data[0u64..end],mut fixed,message) }
+        return message.clone()
+    } }
+    check_metadata(archive)
+}
+fn check_metadata(archive:zip.Archive) -> str {
+    let opts=zip.Options { max_archive_bytes:64000000u64,max_inflate_bytes:1000000u64 }
+    let mime=try { archive.bytes("mimetype",opts)? } catch { e => return "Missing or unreadable EPUB mimetype. Try another edition." }
+    let kind=std.text.from_utf8_lossy(mime.view_linear())
+    if std.text.trim(kind)!="application/epub+zip" { return "Incorrect EPUB mimetype. Try another edition." }
+    let xml=try { archive.bytes("META-INF/container.xml",opts)? } catch { e => return "Missing or unreadable EPUB container. Try another edition." }
+    if !std.text.from_utf8_lossy(xml.view_linear()).contains("rootfile") { return "Invalid EPUB container. Try another edition." }
+    ""
+}
+fn stop_download(mut db: Library) needs { LibraryHost } {
+    let _=request(37u64,0u64,"")
+    db.busy=false
+}
+fn finish_download(mut db: Library) needs { LibraryHost, std.sys.Fs } {
+    let status=request(34u64,0u64,"")
+    if status==1u64 { return }
+    db.rev+=1u64
+    db.note="Download failed. Check the source and try again."
+    if status>3u64 && status<=64000003u64 {
+        let n=status-3u64
+        let bytes=std.buf.filled<u8>(n,0u8)
+        let out=std.buf.slice_mut<u8>(mut bytes,0u64,n)
+        let got=LibraryHost.read(35u64,0u64,mut out)
+        let repaired=std.bytes.Bytes.with_capacity(0u64)
+        let problem=if got!=n { "Incomplete download. Retry the edition." } else { validate_book(std.buf.slice_u8(bytes,0u64,n),true,mut repaired) }
+        if problem.len>0u64 {
+            db.note=problem.clone()
+            diagnostic(mut db,"epub.reject ${problem}",got)
+        }
+        else {
+            let path=disk(36u64)
+            let manual=request(36u64,0u64,"")==1u64
+            let end=epub_end(std.buf.slice_u8(bytes,0u64,n))
+            if repaired.len()>0u64 { db.saved_path=publish_file(path,"epub",repaired.view_of(),manual) }
+            else { db.saved_path=publish_file(path,"epub",std.buf.slice_u8(bytes,0u64,end),manual) }
+            diagnostic(mut db,if db.saved_path.len==0u64 { "epub.write_failed" } else if repaired.len()>0u64 { "epub.saved_verified_flags" } else if end<n { "epub.saved_without_padding" } else { "epub.saved" },end)
+            db.note=if db.saved_path.len>0u64 { "EPUB saved" } else { "Could not write the book. Check the folder permissions." }
+        }
+    } else { diagnostic(mut db,"epub.transport_failed",0u64) }
+    stop_download(mut db)
+}
+// Keep a complete UTF-8 prefix and leave room for the collision suffix.
+fn book_stem(title:str) -> str {
+    let stem=std.text.with_capacity(204u64)
+    let end=0u64
+    for c:u32 in title.chars() {
+        let dot_space=c==46u32 || c==32u32
+        if stem.len==0u64 && dot_space { continue }
+        if c<32u32 || "/\\:*?\"<>|".contains(std.text.from_scalar(c)) {
+            std.text.push(mut stem,"-")
+        } else { std.text.push_scalar(mut stem,c) }
+        if stem.len>200u64 { break }
+        if !dot_space { end=stem.len }
+    }
+    if end==0u64 { return "Book" }
+    stem[0u64..end].clone()
+}
+fn download_destination(input:str) -> str {
+    let parts=fields(input)
+    if parts.len()!=2u64 || input.len>=16384u64 { return "" }
+    let folder=parts[0u64]
+    let stem=book_stem(parts[1u64])
+    return "${folder}\t${stem}"
+}
+fn start_download(mut db: Library,i: u64) needs { LibraryHost } {
+    if db.busy || db.testing || db.sheet!=1u64 || i>=db.providers.len() || !db.providers[i].enabled || db.selected>=db.order.len() { return }
+    let url=edition(db,i)
+    let b=db.books[db.order[db.selected]]
+    let title=b[1u64]
+    let by=b[2u64]
+    if url.len==0u64 {
+        let search=db.providers[i].search
+        if search.len>0u64 && request(41u64,0u64,search_url(search,"${title} ${by}",false))==0u64 { db.note="Could not open the catalog." }
+        return
+    }
+    let folder=db.folder
+    let target=request(32u64,0u64,"${folder}\t${title}")
+    if target==2u64 {
+        db.parent=db.sheet
+        db.sheet=15u64
+        db.note="Choose a writable folder, then select Download EPUB again."
+        return
+    }
+    if target!=1u64 { return }
+    db.saved_path=""
+    if request(33u64,0u64,url)==1u64 { db.busy=true; db.note="Downloading EPUB…" }
+    else { db.note="Could not start the download." }
+}
+fn use_path(mut db: Library,mode: u64,path: str) needs { LibraryHost, std.os.Libc, std.sys.Fs } {
+    if !clean_text(path) || path.len==0u64 { db.note="Enter a valid path."; return }
+    if mode==15u64 {
+        if request(40u64,1u64,path)==0u64 { db.note="Choose a writable folder or enter a new folder path."; return }
+        db.folder=path.clone()
+        db.note="Download folder updated."
+    } else {
+        let file=try { std.sys.Fs.read_regular_bounded_nofollow(path,2000000u64)? } catch { e => {
+            db.note="Choose a readable JSON file up to 2 MB."
+            return
+        } }
+        let raw=std.text.from_utf8_lossy(file.view_of())
+        if read_repo(mut db,raw,true) {
+            db.origin="local"
+            db.browsing=true
+            db.note="Catalog imported. Choose a source to install."
+        } else if install(mut db,raw,false) {
+            db.browsing=false
+            db.note="Imported and off. Review the host before enabling."
+        } else {
+            db.note="Invalid catalog, duplicate source or size limit exceeded."
+            return
+        }
+    }
+    if db.sheet==mode { db.sheet=db.parent; db.parent=0u64 }
+    persist(mut db)
+}
+fn extension_action(mut db: Library,op: u64,i: u64,text: str) needs { LibraryHost, std.os.Libc, std.sys.Fs } {
+    if op==23u64 && db.sheet==73u64 {
+        if db.fetching_repo { db.note="Fetching catalog…"; return }
+        let url=github_catalog(text)
+        if url.len==0u64 { db.note="Enter a public GitHub repository or catalog.json URL."; return }
+        if i==1u64 && url.ends_with("/catalog.json") {
+            let prefix=url[0u64..url.len-12u64].clone()
+            url="${prefix}accounts.json"
+        }
+        if db.testing || request(73u64,0u64,url)!=1u64 { db.note="Could not start GitHub import."; return }
+        db.fetching_origin=url.clone()
+        db.fetching_repo=true
+        db.note="Fetching catalog…"
+    }
+    if op==71u64 { db.browsing=i==1u64 }
+    if op==72u64 {
+        if read_repo(mut db,disk(2u64),false) { db.origin="local"; persist(mut db) }
+        else { db.note="Starter catalog unavailable." }
+    }
+    if op==70u64 && i<db.available.len() {
+        let raw=db.available[i].manifest.clone()
+        if db.available[i].account_id.len>0u64 {
+            let origin=db.origin.clone()
+            if repo_rows(db)[i][4u64]=="Update" {
+                update_recipe(mut db,raw)
+                return
+            }
+            let previous=db.account.clone()
+            let parked=db.parked.clone()
+            if !add_recipe(mut db,raw,origin) { db.note="Account source already installed or unavailable."; return }
+            if !save_profile(mut db) {
+                db.account=move previous
+                db.parked=move parked
+                return
+            }
+            db.browsing=false
+            db.note="Installed and off. Check the host before signing in."
+            return
+        }
+        if install(mut db,raw,false) {
+            db.note="Installed and off. Enable the source under Installed."
+            persist(mut db)
+        } else { db.note="Source already installed or storage limit reached." }
+    }
+    if op==12u64 && i<db.providers.len() {
+        let p=db.providers[i].clone()
+        p.enabled=!p.enabled
+        try { db.providers.set(i,move p)? } catch { std.NotFound {} => return }
+        persist(mut db)
+    }
+    if op==13u64 && i>0u64 && i<db.providers.len() {
+        try { let _=db.providers.remove(i)? } catch { std.NotFound {} => return }
+        persist(mut db)
+    }
+    if op==14u64 || op==15u64 {
+        let result=if db.testing { 2u64 } else { request(if op==14u64 { 31u64 } else { 30u64 },0u64,"") }
+        if result==1u64 { use_path(mut db,op,disk(30u64)) }
+        if result==2u64 { db.parent=db.sheet; db.sheet=op }
+    }
+    if op==23u64 && (db.sheet==14u64 || db.sheet==15u64) {
+        let mode=db.sheet
+        if !db.testing { use_path(mut db,mode,text) }
+    }
+    if op==16u64 { db.folder=""; persist(mut db) }
+    if op==25u64 && db.account.phase==0u64 && db.account.pending.len==0u64 { start_download(mut db,i) }
+    if op==26u64 && db.busy { stop_download(mut db); db.note="Download cancelled." }
+    if op==27u64 && !db.testing {
+        let path=if i==1u64 { db.saved_path.clone() } else { db.folder.clone() }
+        if path.len>0u64 && request(38u64,i,path)==0u64 { db.note="This location is no longer available." }
+    }
+    if op==19u64 && !db.testing { let _=request(41u64,0u64,"https://www.goodreads.com/review/import") }
+    if (op==18u64 || op==24u64) && !db.testing && db.selected<db.order.len() {
+        let b=db.books[db.order[db.selected]]
+        let record=b[11u64]
+        let title=b[1u64]
+        let by=b[2u64]
+        if op==24u64 {
+            let id=db.store_id
+            let url=if (db.offer=="included" || db.offer=="edition") && store_id(id) { "https://www.amazon.com/dp/${id}" } else { search_url("https://www.amazon.com/s","${title} ${by}",true) }
+            if request(41u64,0u64,url)==0u64 { db.note="Could not open Amazon. Check your default browser." }
+        }
+        else if valid_record(record) {
+            let _=request(41u64,0u64,if record.starts_with("OL") { "https://openlibrary.org/works/${record}" } else { "https://www.gutenberg.org/ebooks/${record}" })
+        } else { db.note="No catalog record for this entry." }
+    }
+}
+fn kindle_valid(address: str) -> bool {
+    if !clean_text(address) || address.len>254u64 { return false }
+    let parts=Vec.new<str>()
+    for part in address.split("@") { parts.push(part.clone()) }
+    if parts.len()!=2u64 || parts[0u64].len==0u64 { return false }
+    let local:[u8]=parts[0u64]
+    for b in local {
+        if !std.text.is_ascii_alnum(b) && b!=46u8 && b!=95u8 && b!=43u8 && b!=45u8 { return false }
+    }
+    let host=std.text.lower(parts[1u64])
+    if !valid_host(host) { return false }
+    for suffix in "com cn co.uk co.jp de fr it es com.br com.au in ca".split(" ") {
+        if host=="kindle.${suffix}" || host.ends_with(".kindle.${suffix}") { return true }
+    }
+    false
+}
+fn kindle_action(mut db: Library,op: u64,text: str) needs { LibraryHost, std.sys.Fs } {
+    if op==28u64 {
+        let address=std.text.trim(text)
+        if address.len>0u64 && !kindle_valid(address) { db.note="Enter your Send to Kindle address."; return }
+        db.kindle=address.clone()
+        db.note=if address.len>0u64 { "Kindle address saved." } else { "Kindle address cleared." }
+        persist(mut db)
+    }
+    if op==29u64 && !db.testing { let _=request(41u64,0u64,"https://www.amazon.com/sendtokindle") }
+}

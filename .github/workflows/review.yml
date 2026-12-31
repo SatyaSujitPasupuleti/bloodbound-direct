@@ -1,0 +1,59 @@
+name: Review
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Evaluate changes using the base commit's policy
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          git show "$BASE:ci/privacy.py" > "$RUNNER_TEMP/privacy.py"
+          python3 -I -B "$RUNNER_TEMP/privacy.py" "$BASE" "$HEAD"
+          git show "$BASE:ci/guard.py" > "$RUNNER_TEMP/guard.py"
+          git show "$BASE:ci/eval.py" > "$RUNNER_TEMP/eval.py"
+          python3 -I -B "$RUNNER_TEMP/eval.py"
+          python3 -I -B "$RUNNER_TEMP/guard.py" "$(git merge-base "$BASE" "$HEAD")" "$HEAD"
+      - name: Exercise current review fixtures
+        if: github.event_name == 'push'
+        run: python3 -I -B ci/eval.py
+  regression:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify PR submission gate offline
+        run: python3 -I -B ci/test_submission.py
+      - name: Calibrate privacy checks
+        run: python3 -I -B ci/test_privacy.py
+      - name: Check proposed review fixtures
+        run: python3 -I -B ci/eval.py
+      - name: Verify Bloodbound Direct with pinned Blood
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/toolchain"
+          curl --proto '=https' --proto-redir '=https' -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-macos-arm64.tar.gz -o "$RUNNER_TEMP/compiler.tar.gz"
+          echo "d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566  $RUNNER_TEMP/compiler.tar.gz" | shasum -a 256 -c -
+          tar xzf "$RUNNER_TEMP/compiler.tar.gz" -C "$RUNNER_TEMP/toolchain"
+          export BLOOD="$RUNNER_TEMP/toolchain/blood"
+          curl --proto '=https' --proto-redir '=https' -fsSL https://github.com/anomalyco/blood/archive/refs/tags/v0.0.25.tar.gz -o "$RUNNER_TEMP/source.tgz"
+          bash scripts/setup.sh "$RUNNER_TEMP/source.tgz"
+          bash scripts/verify.sh
+          bash scripts/check-targets.sh
+      - name: Calibrate the offline reviewer grader
+        run: python3 -I ci/reviewer_eval.py --self-test

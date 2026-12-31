@@ -1,0 +1,7 @@
+Package {
+ name: "room"
+ entry: "room.main"
+ caps: [.Fs, .Env]
+ ffi: .Some { value: Ffi { symbols: ["room_*"], common: Link { c_sources: ["bridge.c"], libs: ["curl"] }, windows: Link { libs: ["ws2_32","advapi32","credui","shell32","gdi32"] }, linux: Link { c_flags: ["-I/usr/include/freetype2","-I/usr/include/harfbuzz"], libs: ["harfbuzz","freetype","fontconfig"] }, macos: Link { c_sources: ["panels.m","store.m","runtime.m","account.m","font.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit","WebKit","CoreText","CoreGraphics","UniformTypeIdentifiers","Security"] } } }
+ deps: [Dep { name: "zip" }, Dep { name: "image" }, Dep { name: "motion" }, Dep { name: "ui", allow_ffi: true }]
+}

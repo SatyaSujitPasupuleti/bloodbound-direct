@@ -1,0 +1,74 @@
+namespace room
+
+pub fn score(known: i32, genre: i32, author: i32, popular: i32) -> i32 {
+    if known != 0 { return -1 }
+    let affinity = if genre > 5 { 5 } else { genre }
+    popular + affinity * 1000 + author * 2500
+}
+
+test "exclude read and in progress" {
+    assert score(1, 2, 1, 100) == -1
+}
+test "affinity beats popularity" {
+    assert score(0, 1, 0, 1) > score(0, 0, 0, 500)
+}
+
+pub fn genre(raw: [u8]) -> i32 {
+    let s = std.text.from_utf8_lossy(raw)
+    if s.contains("science fiction") { return 1 }
+    if s.contains("horror") || s.contains("gothic") { return 2 }
+    if s.contains("mystery") || s.contains("detective") { return 3 }
+    if s.contains("romance") || s.contains("love stories") { return 4 }
+    if s.contains("fantasy") || s.contains("fairy") { return 5 }
+    if s.contains("adventure") { return 6 }
+    if s.contains("philosophy") { return 7 }
+    if s.contains("poetry") || s.contains("drama") { return 8 }
+    if s.contains("history") { return 9 }
+    if s.contains("nonfiction") || s.contains("self-help") || s.contains("biography") { return 10 }
+    0
+}
+
+pub fn matches(raw: [u8], query: [u8]) -> i32 {
+    let s = std.text.from_utf8_lossy(raw)
+    for word in std.text.from_utf8_lossy(query).split(" ") {
+        if !word.is_empty() && !s.contains(word) { return 0 }
+    }
+    1
+}
+
+// Mark field and row boundaries without splitting quoted newlines.
+pub fn csv(raw: [u8], mut marks: [u8]) -> i32 {
+    if raw.len() != marks.len() { return 0 }
+    let quoted = false
+    for i in 0..raw.len() {
+        let b = raw[i]
+        if b == 34 { quoted = !quoted }
+        if !quoted {
+            if b == 44 { marks[i] = 1 }
+            if b == 10 || b == 13 { marks[i] = 2 }
+        }
+    }
+    if quoted { return 0 }
+    1
+}
+
+// Each catalog row carries genre, shelf membership and author match.
+// Input order is descending download count.
+pub fn rank(groups: [i32], known: [i32], authors: [i32], selected: [i32], mut scores: [i32]) -> i32 {
+    let n = groups.len()
+    if n != known.len() || n != authors.len() || n != scores.len() { return 0 }
+    let popularity: i32 = 900
+    for i in 0..n {
+        let affinity: i32 = 0
+        for j in 0..n {
+            if groups[j] == groups[i] && known[j] != 0 { affinity += 1 }
+        }
+        let allowed = selected.len() == 0
+        for g in selected {
+            if g == groups[i] { allowed = true }
+        }
+        scores[i] = if allowed { score(known[i], affinity, authors[i], popularity) } else { -1 }
+        if popularity > 0 { popularity -= 1 }
+    }
+    1
+}

@@ -1,0 +1,65 @@
+namespace room
+fn clean_cell(raw: [u8]) -> str {
+    let s=std.text.from_utf8_lossy(raw)
+    let cleaned=std.text.replace(std.text.replace(std.text.replace(s,"\t"," "),"\r"," "),"\n"," ")
+    if cleaned.len>=2u64 && cleaned.starts_with("\"") && cleaned.ends_with("\"") {
+        let inside=cleaned[1u64..cleaned.len-1u64].clone()
+        return std.text.replace(inside,"\"\"","\"")
+    }
+    cleaned.clone()
+}
+fn allocate_local(mut db: Library) -> str {
+    let id=db.next_local
+    db.next_local+=1u64
+    "local-${id}"
+}
+fn add_book(mut db: Library, title: str, author: str, status: str) {
+    if title.len==0u64 { return }
+    let i=db.books.len()
+    for j in 0u64..db.books.len() {
+        if db.books[j][1u64]==title && (author.len==0u64 || db.books[j][2u64]==author) { i=j; break }
+    }
+    if i==db.books.len() {
+        let key=allocate_local(mut db)
+        db.books.push(fields("${key}\t${title}\t${author}\tLITERATURE\t\t\t\t0\t0\t\t0\tLocal\tmanual\t0"))
+    }
+    if status=="to-read" {
+        if db.books[i][9u64].len==0u64 { change(mut db,i,8u64,"1") }
+    } else { change(mut db,i,9u64,status); change(mut db,i,8u64,"0") }
+}
+fn import_csv(mut db: Library, path: str) -> bool needs { std.sys.Fs } {
+    let file=try { std.sys.Fs.read_regular_bounded_nofollow(path,16000000u64)? } catch { e => return false }
+    let input=std.text.from_utf8_lossy(file.view_of())
+    let text="${input}\n"
+    let raw: [u8]=text
+    let marks=std.buf.filled<u8>(text.len,0u8)
+    let flags=std.buf.slice_mut<u8>(mut marks,0u64,text.len)
+    if csv(raw,mut flags)!=1 { return false }
+    let start=0u64
+    let record=Vec.new<str>()
+    let title=text.len
+    let author=text.len
+    let shelf=text.len
+    let header=true
+    for j in 0u64..text.len {
+        if flags[j]==0u8 { continue }
+        record.push(clean_cell(raw[start..j]))
+        start=j+1u64
+        if flags[j]==2u8 {
+            if header {
+                for k in 0u64..record.len() {
+                    if record[k]=="Title" { title=k }
+                    if record[k]=="Author" { author=k }
+                    if record[k]=="Exclusive Shelf" { shelf=k }
+                }
+                if title>=record.len() || author>=record.len() || shelf>=record.len() { return false }
+                header=false
+            } else if title<record.len() && author<record.len() && shelf<record.len() {
+                let status=record[shelf]
+                if status=="read" || status=="to-read" || status=="currently-reading" { add_book(mut db,record[title],record[author],status) }
+            }
+            record=Vec.new<str>()
+        }
+    }
+    !header
+}

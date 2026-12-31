@@ -1,0 +1,134 @@
+namespace room
+
+// Canonical order shared with the transport. Only literal, bounded fields.
+fn recipe(raw:str) -> Vec<str> {
+    let bad=Vec.new<str>()
+    if raw.len>4096u64 { return bad }
+    let obj=try { std.json.decode<std.json.Value>(raw)? } catch { std.json.Bad { .. } => return bad }
+    let values_out=Vec.new<str>()
+    match obj {
+        .Object { keys,values } => {
+            if keys.len()!=33u64 { return bad }
+            for key in "protocol id name hosts probe probeForm fallback login emailField passwordField locale idCookie tokenCookie search queryField searchForm englishForm filePrefix fileSuffix userField idField tokenField resultsField fileField urlField formatField titleField authorField languageField yearField bookIdField hashField publisherField".split(" ") {
+                let value=json_text(runtime_field(obj,key))
+                if value.len==0u64 || value.len>180u64 || !clean_text(value) { return bad }
+                let bytes:[u8]=value
+                if key=="hosts" {
+                    let count=0u64
+                    if value.len>120u64 || value!=std.text.trim(value) || value.contains("  ") { return bad }
+                    for host in value.split(" ") {
+                        if !valid_host(host) { return bad }
+                        for suffix in ".lan .internal .home .arpa".split(" ") { if host.ends_with(suffix) { return bad } }
+                        count+=1u64
+                    }
+                    if count==0u64 || count>3u64 { return bad }
+                } else if key=="id" {
+                    if !account_id_valid(value) || value.len>48u64 || std.text.lower(value)!=value { return bad }
+                } else if key=="name" {
+                    if value.len>50u64 || value!=std.text.trim(value) { return bad }
+                    for b in bytes { if !std.text.is_ascii_alnum(b) && b!=32u8 && b!=45u8 { return bad } }
+                } else if key=="protocol" {
+                    if value!="form-cookie-editions-v1" { return bad }
+                } else {
+                    let path=key=="probe" || key=="login" || key=="fallback" || key=="search" || key=="filePrefix" || key=="fileSuffix"
+                    let form=key.ends_with("Form")
+                    if path && (!value.starts_with("/") || value.contains("//")) { return bad }
+                    if !form && !path && value.len>48u64 { return bad }
+                    for b in bytes {
+                        if std.text.is_ascii_alnum(b) || b==45u8 || b==95u8 { continue }
+                        if path && b==47u8 { continue }
+                        if form && (b==37u8 || b==38u8 || b==61u8) { continue }
+                        if key=="locale" && b==61u8 { continue }
+                        return bad
+                    }
+                }
+                values_out.push(value.clone())
+            }
+        }
+        _ => return bad
+    }
+    if values_out[8u64]==values_out[9u64] || values_out[11u64]==values_out[12u64] { return bad }
+    move values_out
+}
+fn source_host(source:AccountSource,site:u64) -> str {
+    if source.manifest.len==0u64 { return adapter_host(source.slot,site) }
+    let pos=1u64
+    for host in source.config[3u64].split(" ") {
+        if pos==site { return host.clone() }
+        pos+=1u64
+    }
+    ""
+}
+fn bind_source(source:AccountSource) -> bool needs { LibraryHost } {
+    let wire=source.origin.clone()
+    for part in source.config { wire="${wire}\t${part}" }
+    request(78u64,source.slot,wire)==1u64
+}
+fn source_action(mut db:Library,op:u64,i:u64) needs { LibraryHost, std.sys.Fs } {
+    if db.account.manifest.len==0u64 { adapter_action(mut db,op,i); return }
+    if bind_source(db.account) { runtime_action(mut db,op,i) }
+    else { db.note="Account configuration unavailable." }
+}
+fn add_recipe(mut db:Library,raw:str,origin:str) -> bool {
+    let cfg=recipe(raw)
+    if cfg.len()!=33u64 || origin.len==0u64 || origin.len>1024u64 || !clean_text(origin) { return false }
+    if origin!="local" && github_catalog(origin)!=origin { return false }
+    let slot=account_count(db)
+    if slot>=32u64 { return false }
+    let key=cfg[1u64]
+    let name=cfg[2u64]
+    let id="runtime-${key}"
+    for row in db.other_accounts {
+        let parts=fields(row)
+        if parts[0u64]==id || (parts.len()>1u64 && parts[0u64]=="adapter" && parts[1u64]==id) { return false }
+    }
+    for item in db.providers { if std.text.eq_fold(name,item.name) { return false } }
+    for j in 0u64..slot {
+        let item=account_at(db,j)
+        // Only compiled adapters occupy the unprefixed ID namespace.
+        if std.text.eq_fold(name,item.name) || std.text.eq_fold(id,item.id) { return false }
+        if item.manifest.len==0u64 && std.text.eq_fold(key,item.id) { return false }
+    }
+    let source=AccountSource { slot:slot,id:id.clone(),name:name.clone(),installed:true,offered:empty(),manifest:raw.clone(),origin:origin.clone(),config:move cfg }
+    if slot==0u64 { db.account=move source } else { db.parked.push(move source) }
+    true
+}
+
+
+// Disconnect already drops the in-memory cookie. Missing optional storage
+// must not strand an installation. A vault that refuses deletion still blocks.
+fn clear_installation(source:AccountSource) -> u64 needs { LibraryHost } {
+    if !bind_source(source) { return 0u64 }
+    let result=request(89u64,0u64,"")
+    if result==1u64 || result==2u64 { result } else { 0u64 }
+}
+
+// Updates are explicit, restricted to the same repository URL and ID, and
+// always require a new sign-in. Never carry access across manifest changes.
+fn update_recipe(mut db:Library,raw:str) needs { LibraryHost, std.sys.Fs } {
+    let cfg=recipe(raw)
+    if cfg.len()!=33u64 || db.origin=="local" || db.busy { return }
+    let key=cfg[1u64]
+    for slot in 0u64..account_count(db) {
+        let old=account_at(db,slot)
+        if old.id!="runtime-${key}" || old.name!=cfg[2u64] || old.origin!=db.origin || old.manifest==raw { continue }
+        if !select_account(mut db,slot) || db.account.phase!=0u64 { return }
+        db.account.site=0u64
+        let cleared=clear_installation(db.account)
+        if cleared==0u64 {
+            db.note="Could not clear the previous session. The installed source is unchanged."
+            return
+        }
+        db.account.enabled=false
+        db.account.config=move cfg
+        db.account.manifest=raw.clone()
+        if !save_profile(mut db) {
+            db.account=old.clone()
+            db.account.site=0u64
+            return
+        }
+        db.browsing=false
+        db.note=if cleared==2u64 { "Updated and off. Credential storage unavailable. A saved session may remain." } else { "Updated and off. Review the hosts and sign in again." }
+        return
+    }
+}

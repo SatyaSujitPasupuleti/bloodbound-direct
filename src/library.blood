@@ -1,0 +1,480 @@
+namespace room
+
+struct Library {
+    account: AccountSource
+    parked: Vec<AccountSource>
+    other_accounts: Vec<str>
+    providers: Vec<Provider>
+    available: Vec<Provider>
+    repo_name: str = ""
+    repo_json: str = ""
+    origin: str = "local"
+    fetching_origin: str = ""
+    fetching_repo: bool = false
+    browsing: bool = false
+    folder: str = ""
+    events: str = ""
+    offer: str = ""
+    store_id: str = ""
+    store_until: u64 = 0
+    kindle: str = ""
+    composing: bool = false
+    parent: u64 = 0
+    busy: bool = false
+    saved_path: str = ""
+    matches: Vec<u64>
+    books: Vec<Vec<str>>
+    next_local: u64
+    genres: Vec<str>
+    choices: Vec<str>
+    order: Vec<u64>
+    history: Vec<u64>
+    filters: Vec<str>
+    snapshot: str = ""
+    ready: str = "0"
+    tab: u64 = 0
+    selected: u64 = 0
+    filter: u64 = 0
+    sheet: u64 = 0
+    rev: u64 = 1
+    query: str = ""
+    pending_search: str = ""
+    search_due: u64 = 0
+    note: str = ""
+    testing: bool = false
+}
+fn fields(line: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for piece in line.split("\t") { out.push(piece.clone()) }
+    move out
+}
+fn set_field(mut v: Vec<str>, i: u64, value: str) {
+    try { v.set(i,value.clone())? } catch { std.NotFound {} => assert false }
+}
+fn change(mut db: Library, i: u64, col: u64, value: str) {
+    let b = db.books[i].clone()
+    set_field(mut b,col,value)
+    try { db.books.set(i,move b)? } catch { std.NotFound {} => assert false }
+}
+// The empty string exclusively denotes an absent profile. Damaged, empty and
+// unreadable files must never be treated as a fresh library.
+fn profile_text(path:str) -> str needs { std.sys.Fs } {
+    if path.len==0u64 { return "invalid" }
+    let info=try { std.sys.Fs.lstat(path)? } catch { e => {
+        if e.kind is std.sys.IoKind.NotFound { return "" }
+        return "invalid"
+    } }
+    if !(info.kind is std.sys.FileKind.File) || info.len==0u64 || info.len>4000000u64 { return "invalid" }
+    let data=try { std.sys.Fs.read_regular_bounded_nofollow(path,4000000u64)? } catch { e => return "invalid" }
+    if data.len()!=info.len { return "invalid" }
+    try { std.text.from_utf8_slice(data.view_of())? } catch { std.Malformed { .. } => "invalid" }
+}
+fn profile_path() -> str needs { LibraryHost } {
+    let data=std.bytes.Bytes.zeroed(4096u64)
+    let out=data.slice_mut(0u64,4096u64)
+    let size=LibraryHost.read(3u64,0u64,mut out)
+    data.truncate(size)
+    try { std.text.from_utf8_slice(data.view_of())? } catch { std.Malformed { .. } => "" }
+}
+fn disk(mode: u64) -> str needs { LibraryHost, std.sys.Fs } {
+    if mode==1u64 { return profile_text(profile_path()) }
+    let data = std.buf.filled<u8>(4000000u64,0u8)
+    let target = std.buf.slice_mut<u8>(mut data,0u64,4000000u64)
+    let n = LibraryHost.read(mode,0u64,mut target)
+    let bytes=std.buf.slice<u8>(data,0u64,n)
+    std.text.from_utf8_lossy(bytes)
+}
+fn library() -> Library needs { LibraryHost, std.sys.Fs } {
+    let db = Library { next_local: 402u64, account: AccountSource { id:"",name:"",offered:empty() }, parked:Vec.new<AccountSource>(), other_accounts:Vec.new<str>(), providers: builtins(), available: Vec.new<Provider>(), matches: Vec.new<u64>(), books: empty(), genres: Vec.new<str>(), choices: Vec.new<str>(), order: Vec.new<u64>(), history: Vec.new<u64>(), filters: Vec.new<str>() }
+    register_accounts(mut db)
+    let _=read_repo(mut db,disk(2u64),false)
+    let catalog = disk(0u64)
+    for line in catalog.split("\n") {
+        if db.genres.len()<11u64 { db.genres.push(line.clone()); db.choices.push("0") }
+        else if line.len>0u64 { db.books.push(fields(line)) }
+    }
+    assert db.books.len()==402u64
+    db.testing = request(0u64,0u64,"")==1u64
+    if db.testing { db.ready="1" }
+    else {
+        let profile = disk(1u64)
+        if profile=="invalid" {
+            db.ready="locked"
+            db.note="Cannot read .bloodbound-room.tsv. Check access and the 4 MB limit, then reopen Bloodbound."
+        } else if profile.len>0u64 {
+            if restore_profile(mut db,profile) { db.snapshot=move profile }
+            else {
+                db.ready="locked"
+                db.note="Incomplete or unsupported .bloodbound-room.tsv. Restore a valid copy and reopen Bloodbound."
+            }
+        }
+    }
+    rebuild(mut db)
+    move db
+}
+fn profile_bit(value:str) -> bool { value=="0" || value=="1" }
+
+// Never silently discard an unknown or incomplete record on the next save.
+fn restore_profile(mut db:Library,profile:str) -> bool {
+    let header=false
+    let seen_accounts=Vec.new<str>()
+    let downloads=false
+    for line in profile.split("\n") {
+        if line.len==0u64 { continue }
+        let f=fields(line)
+        let kind=f[0u64].clone()
+        if !header {
+            if kind!="profile" || f.len()!=13u64 { return false }
+            for j in 1u64..13u64 { if !profile_bit(f[j]) { return false } }
+            db.ready=f[1u64].clone()
+            for j in 0u64..11u64 { set_field(mut db.choices,j,f[j+2u64]) }
+            header=true
+            continue
+        }
+        // Older builds stored two preference bits under the adapter ID.
+        // Preserve unavailable adapters without loading or enabling any code.
+        let native=kind=="adapter"
+        let legacy=f.len()==3u64 && kind!="downloads" && kind!="source" && profile_bit(f[1u64]) && profile_bit(f[2u64])
+        if native || legacy {
+            let offset=if native { 1u64 } else { 0u64 }
+            if f.len()!=3u64+offset { return false }
+            let id=f[offset]
+            if !account_id_valid(id) || !profile_bit(f[offset+1u64]) || !profile_bit(f[offset+2u64]) { return false }
+            for seen in seen_accounts { if seen==id { return false } }
+            seen_accounts.push(id.clone())
+            let loaded=false
+            for slot in 0u64..account_count(db) {
+                if account_at(db,slot).id!=id { continue }
+                if !select_account(mut db,slot) { return false }
+                db.account.installed=true
+                db.account.enabled=f[offset+1u64]=="1"
+                db.account.english=f[offset+2u64]=="1"
+                loaded=true
+                break
+            }
+            if !loaded { db.other_accounts.push(line.clone()) }
+            continue
+        }
+        if kind=="kindle" {
+            if db.kindle.len>0u64 || f.len()!=2u64 || !kindle_valid(f[1u64]) { return false }
+            db.kindle=f[1u64].clone()
+            continue
+        }
+        if kind=="runtime" && f.len()==5u64 {
+            if !profile_bit(f[1u64]) || !profile_bit(f[2u64]) || !add_recipe(mut db,f[4u64],f[3u64]) { return false }
+            if !select_account(mut db,account_count(db)-1u64) { return false }
+            db.account.enabled=f[1u64]=="1"
+            db.account.english=f[2u64]=="1"
+            continue
+        }
+        if kind=="repo" {
+            if f.len()==3u64 && github_catalog(f[2u64])==f[2u64] && f[2u64].len>0u64 { db.origin=f[2u64].clone() }
+            else if f.len()!=2u64 { return false }
+            if db.repo_json.len>0u64 || !read_repo(mut db,f[1u64],true) { return false }
+            continue
+        }
+        if kind=="source" {
+            if f.len()!=3u64 || !profile_bit(f[1u64]) || !install(mut db,f[2u64],f[1u64]=="1") { return false }
+            continue
+        }
+        if kind=="downloads" {
+            if downloads || f.len()!=3u64 || !profile_bit(f[1u64]) { return false }
+            downloads=true
+            db.folder=f[2u64].clone()
+            let p=db.providers[0u64].clone()
+            p.enabled=f[1u64]=="1"
+            try { db.providers.set(0u64,move p)? } catch { std.NotFound {} => return false }
+            continue
+        }
+        if f.len()!=14u64 || kind.len==0u64 || f[1u64].len==0u64 { return false }
+        if !profile_bit(f[7u64]) || !profile_bit(f[8u64]) { return false }
+        if f[9u64]!="" && f[9u64]!="read" && f[9u64]!="currently-reading" { return false }
+        if f[10u64].len!=1u64 || !valid_record(f[10u64]) || num(f[10u64])>5u64 { return false }
+        if f[13u64].len>2u64 || !valid_record(f[13u64]) || num(f[13u64])>11u64 { return false }
+        // Older profiles can contain two manual titles with the same ID.
+        let key=f[0u64]
+        if f[12u64]=="manual" && key.starts_with("local-") && key.len<=24u64 {
+            let suffix=num(key[6u64..key.len])
+            if suffix==0u64 || suffix>=18446744073709551615u64 { return false }
+            if suffix>=db.next_local { db.next_local=suffix+1u64 }
+        }
+        let found=false
+        for j in 0u64..db.books.len() {
+            if db.books[j][0u64]==f[0u64] {
+                if f[12u64]=="manual" && (db.books[j][1u64]!=f[1u64] || db.books[j][2u64]!=f[2u64]) {
+                    let replacement=allocate_local(mut db)
+                    set_field(mut f,0u64,replacement)
+                    break
+                }
+                // A repeated saved row would overwrite the earlier shelf state.
+                if j>=402u64 || db.books[j][11u64]!=f[11u64] { return false }
+                let existing=db.books[j]
+                if existing[7u64]=="1" || existing[8u64]=="1" || existing[9u64]!="" || existing[10u64]!="0" { return false }
+                for c in 7u64..11u64 { change(mut db,j,c,f[c]) }
+                found=true
+                break
+            }
+        }
+        if !found {
+            if f[12u64]=="manual" {
+                if !kind.starts_with("local-") || num(kind[6u64..kind.len])==0u64 { return false }
+            } else if !f[11u64].starts_with("OL") || !valid_record(f[11u64]) { return false }
+            db.books.push(move f)
+        }
+    }
+    header
+}
+fn persist(mut db: Library) needs { LibraryHost, std.sys.Fs } {
+    let _=save_profile(mut db)
+}
+fn save_profile(mut db: Library) -> bool needs { LibraryHost, std.sys.Fs } {
+    if db.ready=="locked" { return false }
+    if db.testing { return true }
+    let ready=db.ready
+    let text="profile\t${ready}"
+    for choice in db.choices { text="${text}\t${choice}" }
+    for record in db.other_accounts { text="${text}\n${record}" }
+    for slot in 0u64..account_count(db) {
+        let source=account_at(db,slot)
+        if !source.installed { continue }
+        let enabled=if source.enabled { "1" } else { "0" }
+        let only=if source.english { "1" } else { "0" }
+        let id=source.id
+        if source.manifest.len>0u64 {
+            let raw=source.manifest
+            let origin=source.origin
+            text="${text}\nruntime\t${enabled}\t${only}\t${origin}\t${raw}"
+            continue
+        }
+        text="${text}\nadapter\t${id}\t${enabled}\t${only}"
+    }
+    let address=db.kindle
+    if address.len>0u64 { text="${text}\nkindle\t${address}" }
+    let repo=db.repo_json
+    if repo.len>0u64 { text="${text}\nrepo\t${repo}"; if db.origin!="local" { let origin=db.origin; text="${text}\t${origin}" } }
+    let folder=db.folder
+    for i in 0u64..db.providers.len() {
+        let on=if db.providers[i].enabled { "1" } else { "0" }
+        let raw=db.providers[i].manifest
+        if i==0u64 { text="${text}\ndownloads\t${on}\t${folder}" }
+        else { text="${text}\nsource\t${on}\t${raw}" }
+    }
+    for b in db.books {
+        if b[7u64]=="1" || b[8u64]=="1" || b[9u64].len>0u64 || b[10u64]!="0" {
+            let line=b[0u64].clone()
+            for j in 1u64..14u64 { let part=b[j]; line="${line}\t${part}" }
+            text="${text}\n${line}"
+            if text.len>4000000u64 { db.note="Profile exceeds the 4 MB limit"; return false }
+        }
+    }
+    if text.len==0u64 || text.len>4000000u64 { db.note="Profile exceeds the 4 MB limit"; return false }
+    let path=profile_path()
+    let lock=request(4u64,0u64,"")
+    if lock==0u64 { db.note="Unable to lock the profile."; return false }
+    let stale=lock!=1u64 || profile_text(path)!=db.snapshot
+    let saved=false
+    if !stale {
+        let replacement:[u8]=text
+        saved=publish_file(path,"",replacement,true).len>0u64
+    }
+    if lock==1u64 { let _=request(5u64,0u64,"") }
+    if stale {
+        db.ready="locked"
+        db.note="Another session changed or is saving your library. This edit was not saved. Reopen Bloodbound."
+        return false
+    }
+    if !saved { db.note="Unable to save profile"; return false }
+    db.snapshot=move text
+    true
+}
+fn feed(mut db: Library) {
+    let n=402u64
+    let groups=std.buf.filled<i32>(n,0)
+    let known=std.buf.filled<i32>(n,0)
+    let authors=std.buf.filled<i32>(n,0)
+    let picks=std.buf.filled<i32>(11u64,0)
+    let scores=std.buf.filled<i32>(n,0)
+    let count=0u64
+    for g in 0u64..11u64 {
+        if db.choices[g]=="1" { std.buf.set<i32>(mut picks,count,g.to_i32()); count+=1u64 }
+    }
+    for i in 0u64..n {
+        let b=db.books[i]
+        std.buf.set<i32>(mut groups,i,num(b[13u64]).to_i32())
+        if b[9u64].len>0u64 { std.buf.set<i32>(mut known,i,1) }
+        for j in db.history {
+            if b[2u64].len>0u64 && b[2u64]==db.books[j][2u64] { std.buf.set<i32>(mut authors,i,1) }
+        }
+    }
+    let out=std.buf.slice_mut<i32>(mut scores,0u64,n)
+    let ok=rank(std.buf.slice<i32>(groups,0u64,n),std.buf.slice<i32>(known,0u64,n),std.buf.slice<i32>(authors,0u64,n),std.buf.slice<i32>(picks,0u64,count),mut out)
+    assert ok==1
+    let queues=Vec.new<Vec<u64>>()
+    db.filters.push("All genres")
+    for step in 0u64..n {
+        let best=n
+        let high:i32 = -1
+        for i in 0u64..n { if out[i]>high { high=out[i]; best=i } }
+        if best==n { break }
+        out[best] = -1
+        let g=num(db.books[best][13u64])
+        let slot=0u64
+        for j in 1u64..db.filters.len() { if db.filters[j]==db.genres[g] { slot=j } }
+        if slot==0u64 {
+            slot=db.filters.len()
+            db.filters.push(db.genres[g].clone())
+            queues.push(Vec.new<u64>())
+        }
+        let q=queues[slot-1u64].clone()
+        q.push(best)
+        try { queues.set(slot-1u64,move q)? } catch { std.NotFound {} => assert false }
+    }
+    if db.filter>queues.len() { db.filter=0u64 }
+    for j in 0u64..n {
+        for g in 0u64..queues.len() {
+            if (db.filter==0u64 || db.filter==g+1u64) && j<queues[g].len() { db.order.push(queues[g][j]) }
+        }
+    }
+}
+fn rebuild(mut db: Library) {
+    db.order=Vec.new<u64>()
+    db.history=Vec.new<u64>()
+    db.filters=Vec.new<str>()
+    for i in 0u64..db.books.len() { if db.books[i][9u64].len>0u64 { db.history.push(i) } }
+    if db.tab==0u64 { feed(mut db) }
+    if db.tab==1u64 {
+        db.filters.push("All")
+        for g in db.genres { db.filters.push(g.clone()) }
+        let query=std.text.lower(db.query)
+        for i in 0u64..db.books.len() {
+            let b=db.books[i]
+            if i>=402u64 && b[11u64].starts_with("OL") && b[7u64]!="1" && b[8u64]!="1" && b[9u64].len==0u64 && b[10u64]=="0" { continue }
+            let title=b[1u64]
+            let author=b[2u64]
+            let text=std.text.lower("${title} ${author}")
+            let hit=true
+            for word in query.split(" ") { if !text.contains(word) { hit=false } }
+            if (hit || (query.len>0u64 && query==b[4u64])) && (db.filter==0u64 || db.filter==num(b[13u64])+1u64) { db.order.push(i) }
+        }
+        for i in db.matches {
+            let seen=false
+            for j in db.order { if i==j { seen=true } }
+            if !seen && (db.filter==0u64 || db.filter==num(db.books[i][13u64])+1u64) { db.order.push(i) }
+        }
+    }
+    if db.tab==2u64 {
+        db.filters=fields("All\tWant to Read\tSaved\tReading\tRead")
+        for i in 0u64..db.books.len() {
+            let b=db.books[i]
+            let f=db.filter
+            if ((f==0u64 || f==1u64) && b[8u64]=="1") || ((f==0u64 || f==2u64) && b[7u64]=="1") || ((f==0u64 || f==3u64) && b[9u64]=="currently-reading") || ((f==0u64 || f==4u64) && b[9u64]=="read") { db.order.push(i) }
+        }
+    }
+    if db.selected>=db.order.len() { db.selected=0u64 }
+}
+fn bit(value: str) -> str { if value=="1" { "0" } else { "1" } }
+fn update(mut db: Library, op: u64, arg: u64, text: str) -> u64 needs { LibraryHost, std.os.Libc, std.sys.Fs } {
+    if db.ready=="locked" { return db.rev }
+    if op==0u64 { poll_online(mut db); return db.rev }
+    db.rev+=1u64
+    db.note=""
+    if op==22u64 || op==20u64 || op==1u64 || op==2u64 {
+        store_stop(mut db)
+        db.store_id=""
+        db.offer=""
+    }
+    if op==93u64 && db.store_until==0u64 { store_begin(mut db,""); return db.rev }
+    account_action(mut db,op,arg)
+    if op==1u64 { db.tab=arg; db.filter=0u64; db.selected=0u64; schedule(mut db) }
+    if op==2u64 { if arg<db.order.len() { db.selected=arg }; return db.rev }
+    if op==3u64 { db.filter=arg; db.selected=0u64 }
+    if op>=4u64 && op<=7u64 && db.selected<db.order.len() {
+        let i=db.order[db.selected]
+        let b=db.books[i].clone()
+        if op==4u64 { change(mut db,i,7u64,bit(b[7u64])) }
+        if op==5u64 && b[9u64].len==0u64 { change(mut db,i,8u64,bit(b[8u64])) }
+        if op==6u64 { change(mut db,i,9u64,"read"); change(mut db,i,8u64,"0") }
+        if op==7u64 { change(mut db,i,10u64,if num(b[10u64])==arg { "0" } else { "${arg}" }) }
+    }
+    if op==8u64 { db.query=text.clone(); db.selected=0u64; schedule(mut db) }
+    if op==9u64 { let value=bit(db.choices[arg]); set_field(mut db.choices,arg,value) }
+    if op==10u64 { db.ready="1" }
+    if op==11u64 && !text.contains("\n") && !text.contains("\r") {
+        let f=fields("${text}\t.")
+        if f.len()==3u64 { add_book(mut db,f[0u64],f[1u64],"read") }
+    }
+    if op==17u64 { db.sheet=17u64 }
+    if op==23u64 && db.sheet==17u64 {
+        // CSV can change existing shelves as well as allocate new manual books.
+        let books=db.books.clone()
+        let next=db.next_local
+        let parsed=import_csv(mut db,text)
+        if parsed && save_profile(mut db) { db.sheet=0u64 }
+        else {
+            if !parsed { db.note="Check the CSV path and Goodreads column names" }
+            db.books=move books
+            db.next_local=next
+        }
+    }
+    if op==20u64 { db.sheet=arg; db.saved_path="" }
+    if op==21u64 { let i=db.history[arg]; change(mut db,i,9u64,"") }
+    if db.fetching_repo && (op==22u64 || op==1u64 || op==20u64) {
+        let _=request(75u64,0u64,"")
+        db.fetching_repo=false
+    }
+    if op==22u64 { if db.busy { stop_download(mut db) }; db.sheet=db.parent; db.parent=0u64 }
+    if (op>=12u64 && op<=19u64) || op>=23u64 { extension_action(mut db,op,arg,text) }
+    if op>=28u64 && op<=29u64 { kindle_action(mut db,op,text) }
+    if (op>=30u64 && op<=32u64) || (op==23u64 && db.sheet==32u64) { compose_action(mut db,op,text) }
+    if (op>=4u64 && op<=11u64 && op!=8u64) || op==21u64 { persist(mut db) }
+    if db.sheet==0u64 { rebuild(mut db) }
+    db.rev
+}
+fn row(db: Library,section: u64,i: u64) -> Vec<str> {
+    if section==0u64 {
+        let tab=db.tab
+        let filter=db.filter
+        let chosen=db.selected
+        let n=db.order.len()
+        let nf=db.filters.len()
+        let ready=db.ready
+        let nh=db.history.len()
+        let note=db.note
+        let sheet=db.sheet
+        let sources=db.providers.len()
+        if db.account.installed { sources+=1u64 }
+        for source in db.parked { if source.installed { sources+=1u64 } }
+        let account=source_host(db.account,db.account.site)
+        let phase=db.account.phase
+        let english=if db.account.english { "1" } else { "0" }
+        let target=db.account.target
+        let address=db.kindle
+        let busy=if db.busy { "1" } else { "0" }
+        let saved=if db.saved_path.len>0u64 { "1" } else { "0" }
+        let folder=if db.folder.len==0u64 { "Ask each time" } else { db.folder.clone() }
+        return fields("${tab}\t${filter}\t${chosen}\t${n}\t${nf}\t${ready}\t${sources}\t${nh}\t0\t${note}\t${folder}\t0\t\t0\t${sheet}\t${busy}\t${saved}\t${address}\t${account}\t${phase}\t${english}\t${target}\t.")
+    }
+    if section==1u64 { return db.books[db.order[i]].clone() }
+    if section==2u64 { return fields(db.filters[i]) }
+    if section==3u64 {
+        let name=db.genres[i]
+        let selected=db.choices[i]
+        return fields("${name}\t${selected}")
+    }
+    if section==4u64 && i>=db.providers.len() {
+        let slot=installed_slot(db,i)
+        let source=account_at(db,slot)
+        let enabled=if source.enabled { "1" } else { "0" }
+        let name=if source.site==0u64 && source.manifest.len>0u64 { source.config[3u64].clone() } else if source.site==0u64 { "Unlock on demand" } else { source_host(source,source.site) }
+        let label=source.name
+        let english=if source.english { "1" } else { "0" }
+        return fields("${label}\t${name}\t${enabled}\taccount\t3\t${slot}\t${english}")
+    }
+    if section==4u64 { return provider_row(db,i) }
+    let item=db.books[db.history[i]]
+    let result=Vec.new<str>()
+    result.push(item[1u64].clone())
+    result.push(item[2u64].clone())
+    result.push(item[9u64].clone())
+    move result
+}

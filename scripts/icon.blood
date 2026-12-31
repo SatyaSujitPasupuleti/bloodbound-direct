@@ -1,0 +1,79 @@
+// Package-only renderer. Sample the rotated book in its own coordinates.
+fn box_edge(x:f32,y:f32,w:f32,h:f32,r:f32) -> f32 {
+    let a=std.f32.abs(x)-w+r
+    let b=std.f32.abs(y)-h+r
+    let dx=std.num.max(0.0,a)
+    let dy=std.num.max(0.0,b)
+    std.f32.sqrt(dx*dx+dy*dy)+std.num.min(0.0,std.num.max(a,b))-r
+}
+fn oval(x:f32,y:f32,w:f32,h:f32) -> bool { x*x/(w*w)+y*y/(h*h)<=1.0 }
+fn monogram(x:f32,y:f32) -> bool {
+    if x<457.0 || y<338.0 || y>589.0 { return false }
+    if x<491.0 { return y<359.0 || y>568.0 || (y<381.0 && !oval(x-457.0,y-381.0,34.0,22.0)) || (y>545.0 && !oval(x-457.0,y-545.0,34.0,23.0)) }
+    if x<548.0 { return true }
+    if (x<568.0 && ((y>364.0 && y<443.0) || (y>468.0 && y<561.0))) || oval(x-568.0,y-403.5,42.0,39.5) || oval(x-568.0,y-514.5,56.0,46.5) { return false }
+    x<573.0 || oval(x-572.0,y-400.0,90.0,62.0) || oval(x-574.0,y-516.0,101.0,73.0)
+}
+fn icon_foil(t:f32) -> Dye {
+    if t<0.32 { return blend(dye(0xAD692Bu64),dye(0xFFF2ADu64),t/0.32) }
+    if t<0.65 { return blend(dye(0xFFF2ADu64),dye(0xE4A74Eu64),(t-0.32)/0.33) }
+    if t<0.82 { return blend(dye(0xE4A74Eu64),dye(0xFFF4BBu64),(t-0.65)/0.17) }
+    blend(dye(0xFFF4BBu64),dye(0xB46B2Du64),(t-0.82)/0.18)
+}
+fn icon_book(x:f32,y:f32,background:Dye) -> Dye {
+    let c=background
+    if box_edge(x-542.0,y-539.5,258.0,308.5,46.0)<0.0 { c=blend(c,dye(0x08120Eu64),0.52) }
+    if box_edge(x-515.0,y-754.0,259.0,76.0,if x<400.0 {64.0} else {16.0})<0.0 { c=dye(0x471419u64) }
+    if y>716.0 && y<801.0 && x>298.0 && x<740.0+0.005*(y-758.0)*(y-758.0) {
+        let v=(y-716.0)/85.0
+        c=if v<0.33 { blend(dye(0x956332u64),dye(0xFFF0BFu64),v/0.33) } else { blend(dye(0xFFF0BFu64),dye(0xD8A159u64),(v-0.33)/0.67) }
+        if std.f32.abs(y-757.0)<2.0 || std.f32.abs(y-777.0)<2.0 || std.f32.abs(y-790.0)<2.0 { c=blend(c,dye(0xAE7535u64),0.6) }
+    }
+    let ribbon=x+(y-748.0)*0.074
+    if y>748.0 && std.f32.abs(ribbon-611.5)<45.0 && y<845.0+std.f32.abs(ribbon-611.5)*0.7 { c=dye(0xBF342Du64) }
+    let cover=box_edge(x-515.0,y-461.5,256.0,268.5,if x<375.0 && y<400.0 {60.0} else {21.0})
+    if x>260.0 && x<371.0 && y>700.0 && y<790.0 && !oval(x-320.0,y-775.0,55.0,45.0) && (y<775.0 || x<267.0) { c=dye(0xA34030u64) }
+    if cover<4.0 { c=dye(0x4D1715u64) }
+    if cover<0.0 {
+        let t=(y-193.0+0.4*(x-259.0))/740.0
+        c=if t<0.4 { blend(dye(0xBC5943u64),dye(0x8C2F27u64),t/0.4) } else { blend(dye(0x8C2F27u64),dye(0x48171Bu64),(t-0.4)/0.6) }
+        if x<371.0 {
+            c=blend(dye(0x431311u64),dye(0xB9513Au64),if x<296.0 { (x-259.0)/37.0 } else { (362.0-x)/66.0 })
+            if x>362.0 { c=blend(c,dye(0xA34030u64),(x-362.0)/9.0) }
+            if std.f32.abs(y-287.0)<6.0 || std.f32.abs(y-312.0)<6.0 || std.f32.abs(y-619.0)<6.0 || std.f32.abs(y-644.0)<6.0 { c=icon_foil((x-259.0+60.0)/222.0) }
+        }
+        if std.f32.abs(box_edge(x-567.0,y-461.5,169.0,233.5,14.0))<4.0 { c=icon_foil((y-225.0+0.8*(x-395.0))/745.0) }
+        if monogram(x,y) { c=icon_foil((y-338.0+0.8*(x-457.0))/425.0) }
+        if std.f32.abs(box_edge(x-567.0,y-461.5,155.0,218.5,9.0))<1.5 { c=dye(0xEAB568u64) }
+        let a=std.f32.abs(x-567.0)
+        let b=std.num.min(std.f32.abs(y-296.0),std.f32.abs(y-633.0))
+        if std.num.max(a,b)+3.0*std.num.min(a,b)<32.0 { c=dye(0xFFE39Eu64) }
+    }
+    c
+}
+fn make_icon() -> u8 needs { std.sys.Fs } {
+    let pixels=std.buf.filled<u8>(4194304u64,0u8)
+    let dst=std.buf.slice_mut<u8>(mut pixels,0u64,4194304u64)
+    for row in 0u64..1024u64 {
+        let y=row.to_f32()-511.5
+        for col in 0u64..1024u64 {
+            let x=col.to_f32()-511.5
+            let edge=box_edge(x,y,412.0,412.0,189.0)
+            let p=(row*1024u64+col)*4u64
+            if edge>2.5 {
+                if box_edge(x,y-14.0,413.0,413.0,190.0)<0.0 { dst[p+3u64]=51u8 }
+                continue
+            }
+            let ground=blend(dye(0x36695Du64),dye(0x08201Du64),(y+412.0)/824.0)
+            if edge> -2.5 { ground=dye(0x16342Eu64) }
+            if std.f32.abs(edge+16.0)<2.0 { ground=blend(ground,dye(0xF2D690u64),0.32) }
+            let c=icon_book(512.0+0.987688*x-0.156434*y,512.0+0.156434*x+0.987688*y,ground)
+            dst[p]=tone(c.r)
+            dst[p+1u64]=tone(c.g)
+            dst[p+2u64]=tone(c.b)
+            dst[p+3u64]=255u8
+        }
+    }
+    try { std.sys.Fs.write_atomic("icon.rgba",std.buf.slice_u8(pixels,0u64,4194304u64))? } catch { e => return 1u8 }
+    0u8
+}

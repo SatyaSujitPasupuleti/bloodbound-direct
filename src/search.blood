@@ -1,0 +1,139 @@
+namespace room
+@derive(std.Json)
+struct Work {
+    key: str
+    title: str
+    author_name: Option<Vec<str>>
+    cover_i: Option<u64>
+    first_publish_year: Option<i32>
+    edition_count: Option<u64>
+    subject: Option<Vec<str>>
+}
+@derive(std.Json)
+struct Results { docs: Vec<Work> }
+
+fn safe_name(s: str) -> str {
+    if s.len>600u64 || s.contains("\n") || s.contains("\t") || s.contains("\r") { return "" }
+    std.text.trim(s).clone()
+}
+fn merge_results(mut db: Library, json: str) -> bool {
+    let results=try { std.json.decode<Results>(json)? } catch { std.json.Bad { .. } => return false }
+    for work in results.docs {
+        let key=work.key
+        if !key.starts_with("/works/OL") || !key.ends_with("W") || key.len<11u64 { continue }
+        let id=num(key[9u64..key.len-1u64])
+        let title=safe_name(work.title)
+        if id==0u64 || title.len==0u64 { continue }
+        let authors=work.author_name.clone().unwrap_or(Vec.new<str>())
+        let by=if authors.len()>0u64 { safe_name(authors[0u64]) } else { "" }
+        let record="OL${id}W"
+        let cover=work.cover_i.clone().unwrap_or(0u64)
+        let n=work.edition_count.clone().unwrap_or(0u64)
+        let year=work.first_publish_year.clone().unwrap_or(0)
+        let date=if year==0 { "" } else { "${year}" }
+        let facts=if n==0u64 { date.clone() } else if date.len==0u64 { "${n} editions" } else { "${date}  ·  ${n} editions" }
+        let topics=work.subject.clone().unwrap_or(Vec.new<str>())
+        let summary=""
+        let tags=""
+        for j in 0u64..std.num.min(32u64,topics.len()) {
+            let topic=safe_name(topics[j])
+            if topic.len>0u64 && topic.len<65u64 && !topic.starts_with("nyt:") {
+                tags="${tags} ${topic}"
+                if summary.len<105u64 { summary=if summary.len==0u64 { topic.clone() } else { "${summary} · ${topic}" } }
+            }
+        }
+        let lowered=std.text.lower(tags)
+        let g=genre(lowered).to_u64()
+        let label=if summary.len==0u64 { "OPEN LIBRARY" } else { std.text.upper(db.genres[g]) }
+        if summary.len==0u64 { summary="Open Library  ·  ${record}" }
+        let idx=db.books.len()
+        for j in 0u64..db.books.len() {
+            let b=db.books[j]
+            if b[11u64]==record || (b[1u64]==title && b[2u64]==by) { idx=j; break }
+        }
+        if idx==db.books.len() {
+            db.books.push(fields("-${id}\t${title}\t${by}\t${label}\t${date}\t${summary}\t${facts}\t0\t0\t\t0\t${record}\t${cover}\t${g}"))
+        }
+        let seen=false
+        for j in db.matches { if j==idx { seen=true } }
+        if !seen { db.matches.push(idx) }
+    }
+    true
+}
+fn search_url(base:str,query:str,kindle:bool) -> str {
+    if !base.starts_with("https://") || base.len+query.len>=16383u64 { return "" }
+    let url=std.text.with_capacity(base.len+query.len+32u64)
+    for c:u32 in base.chars() {
+        if c==63u32 || c==35u32 { break }
+        std.text.push_scalar(mut url,c)
+    }
+    std.text.push(mut url,if kindle { "?i=digital-text&k=" } else { "?q=" })
+    std.enc.push_percent(mut url,query,.Component)
+    if url.len>=32768u64 { return "" }
+    move url
+}
+
+fn catalog_query(term:str) -> str {
+    if term.len<3u64 || term.len>1024u64 { return "" }
+    let url="https://openlibrary.org/search.json?limit=12&fields=key,title,author_name,cover_i,first_publish_year,edition_count,subject&q="
+    std.enc.push_percent(mut url,term,.Component)
+    move url
+}
+
+fn queue_search(mut db:Library,now:u64) {
+    db.pending_search=if db.tab==1u64 { catalog_query(std.text.trim(db.query)) } else { "" }
+    db.search_due=now+650u64
+}
+fn take_search(mut db:Library,now:u64) -> str {
+    if now<db.search_due { return "" }
+    let url=db.pending_search.clone()
+    db.pending_search=""
+    move url
+}
+fn schedule(mut db: Library) needs { LibraryHost } {
+    db.matches=Vec.new<u64>()
+    if db.testing { return }
+    let _=request(10u64,0u64,"")
+    queue_search(mut db,request(13u64,0u64,""))
+    if db.pending_search.len>0u64 {
+        db.note="Searching Open Library…"
+    }
+}
+fn poll_online(mut db: Library) needs { LibraryHost, std.sys.Fs } {
+    if !db.testing { store_poll(mut db) }
+    if db.testing { return }
+    if db.pending_search.len>0u64 {
+        let url=take_search(mut db,request(13u64,0u64,""))
+        if url.len>0u64 && request(10u64,0u64,url)==0u64 {
+            db.note="Open Library unavailable · local results"
+            db.rev+=1u64
+        }
+    }
+    let event=request(11u64,0u64,"")
+    if db.fetching_repo && request(74u64,0u64,"")==1u64 { finish_repo(mut db,disk(73u64)) }
+    if db.account.installed && db.account.phase!=0u64 { if db.account.manifest.len>0u64 { runtime_poll(mut db) } else { adapter_poll(mut db) } }
+    if db.composing {
+        let result=request(46u64,0u64,"")
+        if result>0u64 { db.composing=false }
+        if result==2u64 { db.note="Mail could not complete the draft. Try Save .eml or web upload."; db.rev+=1u64 }
+    }
+    if db.busy { finish_download(mut db) }
+    if event>=2u64 { db.rev+=1u64 }
+    if event%2u64==1u64 && db.sheet==0u64 {
+        let text=disk(10u64)
+        if db.tab==1u64 {
+            let ok=merge_results(mut db,text)
+            db.note=if ok { "Local catalog and Open Library" } else { "Open Library unavailable · local results" }
+            rebuild(mut db)
+            db.rev+=1u64
+        }
+    }
+}
+fn web_jacket(mut sh: ui.Window, data: [u8],featured:bool,mut upright:ui.ImageId) -> ui.ImageId needs { ui.WindowHost } {
+    let img=try { image.jpeg_decode(data,image.Caps { max_pixels: 1200000u64 },8u32)? } catch { e => return ui.ImageId.none() }
+    if img.w<20u32 || img.h<20u32 { return ui.ImageId.none() }
+    if featured {
+        if upright.is_none() { upright=sh.upload_image(img.pixels.view_linear(),img.w.to_u64(),img.h.to_u64()) }
+        return hardback(mut sh,img.pixels.view_linear(),img.w.to_u64(),img.h.to_u64()) }
+    sh.upload_image(img.pixels.view_linear(),img.w.to_u64(),img.h.to_u64())
+}

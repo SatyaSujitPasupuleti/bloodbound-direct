@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "name": "Bloodbound Library",
+  "extensions": [
+    {
+      "version": 1,
+      "name": "Selected Gutenberg editions",
+      "host": "www.gutenberg.org",
+      "files": {
+        "1342": "https://www.gutenberg.org/ebooks/1342.epub3.images",
+        "84": "https://www.gutenberg.org/ebooks/84.epub3.images"
+      }
+    },
+    {
+      "version": 1,
+      "name": "Open Library catalog",
+      "host": "openlibrary.org",
+      "search": "https://openlibrary.org/search"
+    }
+  ]
+}

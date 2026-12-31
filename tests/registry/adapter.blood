@@ -1,0 +1,19 @@
+namespace room
+fn adapter_id() -> str { "fixture-NUMBER" }
+fn adapter_name() -> str { "Library NUMBER" }
+fn adapter_host(site:u64) -> str { if site==0u64 { "" } else { "libraryNUMBER.example.org" } }
+fn adapter_action(mut db:Library,op:u64,i:u64) needs { LibraryHost } {
+    if op==40u64 || op==41u64 { db.account.site=request(58u64,op,"") }
+    if op==43u64 { db.account.phase=53u64 }
+    if op==44u64 { db.account.english=!db.account.english; persist(mut db) }
+    if op==45u64 { db.account.target=adapter_host(db.account.site) }
+    if op==47u64 { db.account.target="" }
+    if op==13u64 { let _=request(59u64,0u64,""); db.account.site=0u64 }
+}
+fn adapter_poll(mut db:Library) needs { LibraryHost } {
+    assert request(56u64,0u64,"")==NUMBERu64
+    let label=disk(50u64)
+    db.account.offered.push(fields("id\t${label}\tEPUB\t2026\tEnglish"))
+    db.account.phase=0u64
+    db.rev+=1u64
+}

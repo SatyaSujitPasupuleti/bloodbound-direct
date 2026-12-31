@@ -1,0 +1,198 @@
+fn sample_editions() -> std.json.Value {
+    let raw="[{\"id\":1,\"hash\":\"test\",\"extension\":\"epub\",\"title\":\"Love on the Brain (Love Hypothesis 2)\",\"author\":\"Ali Hazelwood\",\"language\":\"English\"},{\"id\":2,\"hash\":\"test\",\"extension\":\"epub\",\"title\":\"Mate: From the bestselling author of The Love Hypothesis\",\"author\":\"Ali Hazelwood\",\"language\":\"English\"},{\"id\":3,\"hash\":\"test\",\"extension\":\"epub\",\"title\":\"The Love Hypothesis\",\"author\":\"Ali Hazelwood\",\"language\":\"Spanish\"},{\"id\":4,\"hash\":\"test\",\"extension\":\"epub\",\"title\":\"The Love Hypothesis\",\"author\":\"Ali Hazelwood\",\"language\":\"French\"},{\"id\":5,\"hash\":\"test\",\"extension\":\"epub\",\"title\":\"The Love Hypothesis\",\"author\":\"Someone Else\",\"language\":\"English\"},{\"id\":6,\"hash\":\"test\",\"extension\":\"epub\",\"title\":\"The Love Hypothesis: A Novel\",\"author\":\"Hazelwood, Ali\",\"language\":\"en\",\"year\":2022},{\"id\":7,\"hash\":\"test\",\"extension\":\"epub\",\"title\":\"The Love Hypothesis\",\"author\":\"Ali Hazelwood\",\"language\":\"English\",\"year\":2021},{\"id\":8,\"hash\":\"test\",\"extension\":\"epub\",\"title\":\"The Love Hypothesis\",\"author\":\"Ali Hazelwood\",\"language\":\"English\",\"year\":2021},{\"id\":9,\"hash\":\"test\",\"extension\":\"epub\",\"title\":\"The Love Hypothesis\",\"author\":\"Ali Hazelwood\"},{\"id\":10,\"hash\":\"test\",\"extension\":\"epub\",\"title\":\"The Love Hypothesis: Study Guide\",\"author\":\"Ali Hazelwood\",\"language\":\"English\"}]"
+    try { std.json.decode<std.json.Value>(raw)? } catch { std.json.Bad { .. } => std.json.Value.Null }
+}
+
+fn runtime_test() needs { LibraryHost, std.os.Libc, std.sys.Fs, std.sys.Env } {
+    assert search_url("https://www.amazon.com/s","Fourth Wing Rebecca Yarros",true)=="https://www.amazon.com/s?i=digital-text&k=Fourth%20Wing%20Rebecca%20Yarros"
+    let reply=std.bytes.Bytes.with_capacity(128u64)
+    reply.push_str("  <html>private response</html>")
+    assert epub_problem(reply.view_of()).contains("web page")
+    assert !epub_problem(reply.view_of()).contains("private")
+    assert !valid_epub(reply.view_of())
+    let partial=std.bytes.Bytes.with_capacity(64u64)
+    partial.push_str("PK truncated")
+    assert !valid_epub(partial.view_of())
+    flag_test(env_value("BOOK_FIXTURE"))
+    let local=library()
+    assert account_count(local)==0u64
+    use_path(mut local,14u64,env_value("ACCOUNT_FIXTURE"))
+    assert local.browsing && local.available.len()==1u64 && local.origin=="local"
+    let _=update(mut local,70u64,0u64,"")
+    assert local.account.installed && !local.account.enabled
+    let _=update(mut local,13u64,local.providers.len(),"")
+    let db=library()
+    assert account_count(db)==0u64
+    let _=update(mut db,20u64,73u64,"")
+    let _=update(mut db,23u64,1u64,"https://github.com/example/books")
+    assert db.fetching_repo
+    poll_online(mut db)
+    assert db.browsing && db.available.len()==1u64
+    assert db.origin=="https://raw.githubusercontent.com/example/books/HEAD/accounts.json"
+    assert !read_repo(mut db,"{\"version\":1,\"name\":\"test\",\"extensions\":[{\"protocol\":\"script\"}]}",true)
+    let _=update(mut db,70u64,0u64,"")
+    assert db.account.installed && !db.account.enabled && !db.browsing
+    let cfg=db.account.config.clone()
+    assert account_payload(cfg,54u64,"1/../file",false)==""
+    assert account_payload(cfg,54u64,"a/id",false)==""
+    let all_query=account_payload(cfg,53u64,"a & é",false)
+    assert all_query.contains("a%20%26%20%C3%A9") && !all_query.contains(cfg[16u64])
+    assert account_payload(cfg,53u64,"a & é",true).ends_with(cfg[16u64])
+    assert !add_recipe(mut db,db.available[0u64].manifest,db.origin)
+    let _=update(mut db,12u64,db.providers.len(),"")
+    assert db.account.enabled
+    let _=update(mut db,20u64,1u64,"")
+    account_flow()
+    if db.account.config[1u64]=="library" { removal_test(db.account.manifest) }
+    let book=fields("1\tThe Love Hypothesis\tAli Hazelwood\tROMANCE\t2021")
+    let list=sample_editions()
+    let filtered=runtime_editions(book,list,true,db.account.config)
+    assert filtered.len()==2u64
+    assert filtered[0u64][0u64]=="7/test" && filtered[1u64][0u64]=="6/test"
+    let all=runtime_editions(book,list,false,db.account.config)
+    assert all.len()==5u64
+    assert !runtime_hash("../ref") && !runtime_hash("a/b")
+    for suffix in "Book 2|Vol. 3|Series Part 2|Volume 12".split("|") {
+        assert runtime_score(book,"The Love Hypothesis: ${suffix}","Ali Hazelwood","en","2022",true)==0u64
+    }
+    assert runtime_score(book,"The Love Hypothesis: A Novel","Ali Hazelwood","en","2022",true)>0u64
+    assert runtime_score(book,"The Love Hypothesis: 2","Ali Hazelwood","en","2021",true)==0u64
+    assert runtime_score(book,"The Love Hypothesis","Á. Hazelwood","en-GB","2021",true)>0u64
+    db.account.site=1u64
+    assert !runtime_link(mut db,"http://example.org/file")
+    let invalid_host="reader@"
+    assert !runtime_link(mut db,"https://${invalid_host}example.org/file")
+    assert !runtime_link(mut db,"https://localhost/file")
+    assert !runtime_link(mut db,"https://127.0.0.1/file")
+    assert runtime_link(mut db,"https://files.example.org/file.epub")
+    assert db.account.target=="files.example.org" && !db.busy
+    let _=update(mut db,47u64,0u64,"")
+    assert db.account.pending.len==0u64 && !db.busy
+}
+fn account_flow() needs { LibraryHost, std.os.Libc, std.sys.Fs } {
+    let db=library()
+    let _=update(mut db,20u64,4u64,"")
+    assert request(98u64,0u64,"")==0u64
+    let _=update(mut db,40u64,0u64,"")
+    assert db.account.phase==50u64
+    runtime_poll(mut db)
+    assert db.account.phase==51u64
+    runtime_poll(mut db)
+    assert db.account.phase==52u64
+    runtime_poll(mut db)
+    assert db.account.site==1u64 && db.account.enabled
+    assert !disk(1u64).contains("fixture-only")
+    let moved=db.account.clone()
+    moved.slot=1u64
+    assert bind_source(moved) && request(88u64,0u64,"")==1u64
+    assert bind_source(db.account) && request(88u64,0u64,"")==1u64
+    assert request(98u64,0u64,"")==3u64
+    assert request(99u64,0u64,"")==1u64
+    let next=library()
+    assert next.account.site==0u64 && next.account.enabled
+    next.tab=1u64
+    next.query="The Love Hypothesis"
+    next.account.english=true
+    rebuild(mut next)
+    let _=update(mut next,20u64,1u64,"")
+    assert request(98u64,0u64,"")==3u64
+    let _=update(mut next,43u64,0u64,"")
+    runtime_poll(mut next)
+    assert next.account.offered.len()==1u64 && request(98u64,0u64,"")==5u64
+    let _=update(mut next,43u64,0u64,"")
+    runtime_poll(mut next)
+    assert request(98u64,0u64,"")==6u64
+    next.folder=disk(41u64)
+    let _=update(mut next,45u64,0u64,"")
+    runtime_poll(mut next)
+    assert !next.busy && next.account.target=="files.example.org"
+    let _=update(mut next,47u64,0u64,"")
+    assert next.account.target.len==0u64
+    let _=update(mut next,45u64,0u64,"")
+    runtime_poll(mut next)
+    let _=update(mut next,46u64,0u64,"")
+    assert next.busy
+    finish_download(mut next)
+    assert next.saved_path.ends_with("The Love Hypothesis (2).epub")
+    let _=update(mut next,44u64,0u64,"")
+    assert next.account.offered.len()==0u64
+    let _=update(mut next,22u64,0u64,"")
+    let _=update(mut next,20u64,4u64,"")
+    let _=update(mut next,42u64,0u64,"")
+    assert next.account.site==0u64 && !runtime_unlock(mut next)
+    let _=update(mut next,22u64,0u64,"")
+    let old=next.account.manifest.clone()
+    let proposed=" ${old}"
+    let origin=next.origin.clone()
+    next.origin="https://raw.githubusercontent.com/other/books/HEAD/accounts.json"
+    update_recipe(mut next,proposed)
+    assert next.account.manifest==old
+    next.origin=origin.clone()
+    let _=request(97u64,3u64,"")
+    update_recipe(mut next,proposed)
+    assert next.account.manifest==old
+    let _=request(97u64,2u64,"")
+    update_recipe(mut next,proposed)
+    assert next.note.contains("unavailable")
+    let _=request(97u64,1u64,"")
+    assert next.account.manifest==proposed && !next.account.enabled
+    let restarted=library()
+    assert restarted.account.installed && !restarted.account.enabled
+    let _=update(mut next,13u64,next.providers.len(),"")
+    let removed=library()
+    assert account_count(removed)==0u64
+}
+
+fn removal_test(raw:str) needs { LibraryHost, std.os.Libc, std.sys.Fs } {
+    let testdb=library()
+    let sample=raw.clone()
+    let first=std.text.replace(std.text.replace(sample,"library","first"),"Test Library","First")
+    let other=std.text.replace(std.text.replace(sample,"library","runtime-library"),"Test Library","Other")
+    assert add_recipe(mut testdb,first,"local")
+    assert add_recipe(mut testdb,other,"local")
+    assert add_recipe(mut testdb,sample,"local")
+    assert save_profile(mut testdb)
+    let normal=library()
+    assert normal.ready!="locked" && account_count(normal)==3u64
+    let _=update(mut normal,13u64,normal.providers.len(),"")
+    assert account_count(normal)==2u64
+    let again=library()
+    assert again.ready!="locked" && account_count(again)==2u64
+    assert account_at(again,0u64).id=="runtime-library"
+    assert account_at(again,1u64).id=="runtime-runtime-library"
+    assert !add_recipe(mut again,sample,"local")
+
+    // A real vault error must not be mistaken for an absent Linux helper.
+    let _=request(97u64,3u64,"")
+    let _=update(mut again,13u64,again.providers.len(),"")
+    assert account_count(again)==2u64
+    let _=request(97u64,2u64,"")
+    let _=update(mut again,13u64,again.providers.len(),"")
+    assert account_count(again)==1u64 && again.note.contains("unavailable")
+    let restored=library()
+    assert restored.ready!="locked" && account_count(restored)==1u64
+}
+
+// The fixture starts with stored mimetype and ends with book.opf.
+fn flag_test(path:str) needs { std.sys.Fs } {
+    let bytes=try { std.sys.Fs.read_regular_bounded_nofollow(path,64000000u64)? } catch { e => { assert false; return } }
+    let n=epub_end(bytes.view_of())
+    let dir=std.bytes.load_u32_le(bytes.view_of(),n-6u64).to_u64()
+    let output=std.bytes.Bytes.with_capacity(0u64)
+    for mask in 1u64..4u64 {
+        let bit=(mask*16u64).to_u8()
+        bytes.set(6u64,bit)
+        bytes.set(dir+8u64,bit)
+        assert !valid_epub(bytes.view_of())
+        assert validate_book(bytes.view_of(),true,mut output)==""
+        assert output.len()==n && valid_epub(output.view_of())
+    }
+    bytes.set(6u64,17u8)
+    bytes.set(dir+8u64,17u8)
+    assert validate_book(bytes.view_of(),true,mut output).len>0u64
+    bytes.set(6u64,16u8)
+    bytes.set(dir+8u64,16u8)
+    // Damage a non-metadata entry. A header-only check would miss it.
+    bytes.set(dir-1u64,bytes.view_of()[dir-1u64]^1u8)
+    assert validate_book(bytes.view_of(),true,mut output).len>0u64
+}

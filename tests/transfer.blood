@@ -1,0 +1,25 @@
+fn transfer_test() needs { LibraryHost, std.os.Libc, std.sys.Fs } {
+    assert request(2u64,0u64,"")==1u64
+    let db=library()
+    let folder=disk(41u64)
+    use_path(mut db,15u64,folder)
+    assert db.folder==folder
+    let _=update(mut db,1u64,1u64,"")
+    let _=update(mut db,8u64,0u64,"Pride and Prejudice")
+    db.pending_search=""
+    assert edition(db,0u64)=="https://www.gutenberg.org/cache/epub/1342/pg1342-images-3.epub"
+    let _=update(mut db,20u64,1u64,"")
+    assert !db.busy
+    let _=update(mut db,25u64,0u64,"")
+    assert db.busy
+    let _=update(mut db,26u64,0u64,"")
+    assert !db.busy && request(34u64,0u64,"")==0u64
+    let _=update(mut db,25u64,0u64,"")
+    for tick in 0u64..3800u64 {
+        poll_online(mut db)
+        if !db.busy { break }
+        let _=request(12u64,0u64,"")
+    }
+    assert !db.busy
+    assert db.saved_path.ends_with("Pride and Prejudice (2).epub")
+}

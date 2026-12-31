@@ -1,0 +1,75 @@
+namespace room
+
+// Create a complete unsent RFC 5322 message without an SMTP account.
+fn kindle_message(address:str,subject:str,epub:[u8]) -> str {
+    if !kindle_valid(address) || !clean_text(subject) || epub.len()==0u64 || epub.len()>=35000000u64 { return "" }
+    let title=std.text.with_capacity(48u64)
+    for c:u32 in subject.chars() {
+        if title.len>=39u64 { break }
+        std.text.push_scalar(mut title,c)
+    }
+    if title.len==0u64 { title="Book" }
+    let name:[u8]=title
+    let encoded=std.enc.base64_str(name,.Standard)
+    let out=std.text.with_capacity(1024u64+epub.len()*14u64/10u64)
+    std.text.push(mut out,"X-Unsent: 1\r\nTo: ${address}\r\nSubject: =?UTF-8?B?${encoded}?=\r\nMIME-Version: 1.0\r\n")
+    std.text.push(mut out,"Content-Type: multipart/mixed; boundary=\"Bloodbound_Draft_1\"\r\n\r\n--Bloodbound_Draft_1\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n\r\n")
+    std.text.push(mut out,"--Bloodbound_Draft_1\r\nContent-Type: application/epub+zip; name=\"Book.epub\"\r\nContent-Disposition: attachment; filename=\"Book.epub\"\r\nContent-Transfer-Encoding: base64\r\n\r\n")
+    let pos=0u64
+    while pos<epub.len() {
+        let end=std.num.min(pos+57u64,epub.len())
+        let block=epub[pos..end]
+        std.enc.push_base64(mut out,block,block.len(),.Standard)
+        std.text.push(mut out,"\r\n")
+        pos=end
+    }
+    std.text.push(mut out,"--Bloodbound_Draft_1--\r\n")
+    move out
+}
+fn draft_subject(path:str) -> str {
+    let normalized=std.text.replace(path,"\\","/")
+    let name="Book.epub"
+    for part in normalized.split("/") { name=part.clone() }
+    if name.len>5u64 { name[0u64..name.len-5u64].clone() } else { "Book" }
+}
+fn compose_book(mut db:Library,path:str,export_file:bool) needs { LibraryHost, std.os.Libc, std.sys.Fs } {
+    let address=db.kindle
+    if !kindle_valid(address) || !clean_text(path) || !std.text.lower(path).ends_with(".epub") {
+        db.note="Check the saved Kindle address and choose an EPUB."
+        return
+    }
+    let size=try { std.sys.Fs.lstat(path)?.len } catch { e => 0u64 }
+    if size==0u64 { db.note="Choose an available EPUB file."; return }
+    if size>=35000000u64 { db.note="This file is too large for email. Use web upload."; return }
+    let data=try { std.sys.Fs.read_regular_bounded_nofollow(path,size)? } catch { e => { db.note="Could not read the EPUB."; return } }
+    if data.len()!=size || !valid_epub(data.view_of()) { db.note="Choose a valid EPUB file."; return }
+    let title=draft_subject(path)
+    if export_file || request(62u64,0u64,"")==0u64 {
+        let message=kindle_message(address,title,data.view_of())
+        let bytes:[u8]=message
+        if message.len==0u64 || publish_file(path,"eml",bytes,false).len==0u64 {
+            db.note="Could not save a draft beside this EPUB. Check the folder permissions."
+            return
+        }
+        db.note="Unsent .eml saved beside the EPUB. Open it in your mail app to review."
+    } else {
+        let status=request(44u64,size,"${address}\t${path}\t${title}")
+        db.composing=status==1u64
+        db.note=if status==1u64 { "Review the sender and attachment in Mail before sending." } else { "Mail is unavailable. Try Save .eml or web upload." }
+    }
+    if db.sheet==32u64 { db.sheet=2u64; db.parent=0u64 }
+}
+fn compose_action(mut db:Library,op:u64,text:str) needs { LibraryHost, std.os.Libc, std.sys.Fs } {
+    if db.testing { return }
+    if op==23u64 && db.sheet==32u64 {
+        compose_book(mut db,text,true)
+        return
+    }
+    if !kindle_valid(db.kindle) { db.note="Save a valid Kindle address in Settings first."; return }
+    if op==31u64 { let path=db.saved_path.clone(); compose_book(mut db,path,false); return }
+    if db.sheet!=2u64 { return }
+    if text!=db.kindle { db.note="Save your edited address before creating a draft."; return }
+    let result=request(45u64,0u64,db.folder)
+    if result==2u64 { db.parent=2u64; db.sheet=32u64; return }
+    if result==1u64 { compose_book(mut db,disk(30u64),op==32u64) }
+}

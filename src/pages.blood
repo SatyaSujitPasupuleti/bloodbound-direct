@@ -1,0 +1,271 @@
+namespace room
+fn field(mut v: ui.View<Msg>) -> ui.FieldSpec {
+    ui.FieldSpec { w: .Fill,h: .Fixed(38.0),style: v.style(ui.Style { bg: .Some(cream()),color: .Some(ink()),border: .Some(brass()),border_w: 1.0,radius: 5.0,pad: ui.Insets.xy(10.0,4.0),caret_ink: .Some(wine()),font: ui.Font { size_pt: 16.0 } }) }
+}
+fn preferences(s: State, mut v: ui.View<Msg>, setup: bool) {
+    v.col("prefs",ui.Box { h: .Fill,align: .Center,pad: ui.Insets.all(20.0) }) { mut v =>
+        v.scroll("paper",ui.Box { h: .Fill,w: .Fixed(780.0),style: panel(mut v),pad: ui.Insets.all(28.0),gap: 14.0 }) { mut v =>
+            v.row("top",ui.Box { align: .Center,gap: 10.0 }) { mut v =>
+                v.label_styled(if setup { "Welcome to Bloodbound" } else { "History & preferences" },v.style(font(30.0,ink())))
+                v.space()
+                if !setup { close_button(mut v,.Back) }
+                else { button(mut v,"start","Show recommendations",.Act(10u64,0u64),false) }
+            }
+            v.label_styled("Start with your reading history or pick a few genres. Your library stays on this device.",v.style(font(16.0,ink())))
+            v.row("import",ui.Box { gap: 12.0 }) { mut v =>
+                button(mut v,"csv","Import Goodreads CSV…",.Act(17u64,0u64),true)
+                if !s.offline { button(mut v,"export","Export from Goodreads ↗",.Act(19u64,0u64),false) }
+            }
+            if s.meta[9u64].len>0u64 { v.label_styled(s.meta[9u64],v.style(font(14.0,wine()))) }
+            v.row("manual",ui.Box { gap: 10.0,align: .Center }) { mut v =>
+                v.field("title","Book you’ve read",s.title,field(mut v),|move t| .Title(move t))
+                v.field("author","Author (optional)",s.author,field(mut v),|move a| .Author(move a))
+                v.on_key(.Enter,ui.Mods {},.Add)
+                button(mut v,"add","Add",.Add,true)
+            }
+            rule(mut v)
+            v.label_styled("Favorite genres",v.style(font(20.0,ink())))
+            v.label_styled("Leave all unchecked to see every genre, ordered by your reading history.",v.style(font(15.0,wine())))
+            for r in 0u64..4u64 {
+                v.row_at("genre",r,ui.Box { gap: 8.0 }) { mut v =>
+                    for j in 0u64..3u64 {
+                        let i = r*3u64+j
+                        if i < s.prefs.len() {
+                            let g = s.prefs[i][0u64]
+                            let mark = if s.prefs[i][1u64]=="1" { "☑" } else { "☐" }
+                            v.text_box(g,"${mark}   ${g}",.Fixed(216.0),.Fixed(23.0),v.style(font(16.0,ink())))
+                            v.on_click(.Act(9u64,i))
+                        }
+                    }
+                }
+            }
+            if setup {
+                if !s.offline {
+                    download_folder(s,mut v)
+                }
+            }
+            let n = s.history.len()
+            caps(mut v,"Reading history   ·   ${n}",wine())
+            for i in 0u64..n {
+                let item = s.history[i]
+                v.row_at("entry",i,ui.Box { gap: 10.0,align: .Center }) { mut v =>
+                    let title = item[0u64]
+                    let author = item[1u64]
+                    v.text_box("title",if author.len>0u64 { "${title} · ${author}" } else { title },.Fill,.Fixed(32.0),v.style(font(16.0,ink())))
+                    v.label_styled(if item[2u64]=="read" { "Read" } else { "Reading" },v.style(font(14.0,wine())))
+                    button(mut v,"remove","Remove",.Act(21u64,i),true)
+                }
+            }
+        }
+    }
+}
+fn sources(s: State, mut v: ui.View<Msg>) {
+    if s.offline {
+        v.col("offline",ui.Box { pad: ui.Insets.all(36.0),gap: 16.0 }) { mut v =>
+            v.label_styled("Extensions",v.style(font(30.0,ink())))
+            rule(mut v)
+            v.label_styled("Open Library search is built in. Download extensions are unavailable in this build.",v.style(font(16.0,wine())))
+        }
+        return
+    }
+    v.scroll("sources",ui.Box { h: .Fill,pad: ui.Insets.all(34.0),gap: 18.0 }) { mut v =>
+        v.row("top",ui.Box { align: .Center,gap: 10.0 }) { mut v =>
+            v.label_styled("Extensions",v.style(font(32.0,ink())))
+            v.space()
+            if s.direct {
+                button(mut v,"github","Import GitHub…",.Act(20u64,73u64),false)
+            }
+            button(mut v,"install","Import JSON…",.Act(14u64,0u64),true)
+        }
+        if s.direct {
+            v.row("sections",ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                inset_action(mut v,"installed","Installed",.Act(71u64,0u64),!s.browsing)
+                inset_action(mut v,"browse","Browse catalog",.Act(71u64,1u64),s.browsing)
+                v.space()
+                if s.browsing && s.custom_repo { button(mut v,"reset","Restore starter",.Act(72u64,0u64),false) }
+            }
+        }
+        if s.browsing {
+            v.text_box("repo",s.repo_name,.Fill,.Hug,v.style(font(23.0,ink())))
+            if s.db.origin!="local" { v.text_box("origin",s.db.origin,.Fill,.Hug,v.style(font(14.0,wine()))) }
+        } else {
+            v.text_box("hint","Enable sources to use them in Book Details. New sources start off.",.Fill,.Hug,v.style(font(16.0,ink())))
+        }
+        if s.meta[9u64].len > 0u64 { v.label_styled(s.meta[9u64],v.style(font(16.0,wine()))) }
+        for i in 0u64..s.sources.len() {
+            let item = s.sources[i]
+            v.row_ix(i,ui.Box { align: .Center,gap: 18.0,pad: ui.Insets.all(25.0),style: panel(mut v) }) { mut v =>
+                v.col("source",ui.Box { gap: 7.0 }) { mut v =>
+                    v.text_box("name",item[0u64],.Fill,.Hug,v.style(font(21.0,ink())))
+                    v.text_box("host",item[1u64],.Fill,.Hug,v.style(font(14.0,wine())))
+                }
+                if s.browsing {
+                    if item[4u64]=="" { button(mut v,"add","Install",.Act(70u64,i),true) }
+                    else if item[4u64]=="Update" { button(mut v,"update","Update & disable",.Act(70u64,i),true) }
+                    else { v.label_styled(item[4u64],v.style(font(16.0,wine()))) }
+                }
+                else if item[3u64]=="account" {
+                    button(mut v,"login","Account…",.Act(77u64,i),false)
+                    button(mut v,"remove","Remove",.Act(13u64,i),true)
+                }
+                else if item[3u64]!="gutenberg" { button(mut v,"remove","Remove",.Act(13u64,i),false) }
+                if !s.browsing { button(mut v,"toggle",if item[2u64]=="1" { "✓  On" } else { "Off" },.Act(12u64,i),true) }
+            }
+        }
+    }
+}
+fn catalogue(s: State, mut v: ui.View<Msg>, width:f32,height:f32) {
+    let shelf = s.tab==2u64
+    v.col("catalogue",ui.Box { h: .Fill,pad: ui.Insets.all(22.0),gap: 12.0 }) { mut v =>
+        v.row("title",ui.Box { gap: 9.0,align: .Center }) { mut v =>
+            v.label_styled(if shelf { "My Library" } else { "Card Catalogue" },v.style(font(29.0,ink())))
+            v.space()
+            if shelf {
+                if s.meta[8u64]=="1" { button(mut v,"phone","Phone inbox · ${s.meta[13u64]}",.Act(20u64,3u64),true) }
+                inset_action(mut v,"prefs","History & preferences",.Edit,false)
+                button(mut v,"find","Find books",.Act(1u64,1u64),true)
+            }
+        }
+        if !shelf {
+            v.row("bar",ui.Box { align: .Center,gap: 12.0 }) { mut v =>
+                v.field("query","Search Bloodbound and Open Library by title or author",s.query,field(mut v),|move q| .Query(move q))
+                if s.query.len>0u64 { button(mut v,"clear","Clear",.Query(""),true) }
+            }
+        }
+        v.row("tabs",ui.Box { gap: 8.0,align: .Center }) { mut v =>
+            if shelf {
+                for i in 0u64..s.filters.len() {
+                    inset_action(mut v,s.filters[i][0u64],s.filters[i][0u64],.Act(3u64,i),i==s.filter)
+                }
+            } else {
+                v.text_box("summary",if s.query.len==0u64 && s.count>1u64 { "Popular books" } else { s.meta[9u64] },.Fixed(400.0),.Fixed(24.0),v.style(font(16.0,ink())))
+                v.space()
+                let name = s.filters[s.filter][0u64]
+                button(mut v,"filter","${name}  ▾",.Menu,true)
+            }
+            if shelf { v.space() }
+            if !shelf { v.label_styled(if s.count==1u64 { "1 result" } else { "${s.count} results" },v.style(font(15.0,ink()))) }
+        }
+        if s.count==0u64 {
+            v.col("empty",ui.Box { h: .Fill,align: .Center,justify: .Center,style: panel(mut v),gap: 14.0 }) { mut v =>
+                v.label_styled(if shelf { "No books on this shelf." } else { "No matches. Try another genre or search term." },v.style(font(20.0,ink())))
+                if shelf { button(mut v,"browse","Find books",.Act(1u64,1u64),true) }
+            }
+        } else {
+            v.row("panes",ui.Box { h: .Fill,gap: 12.0 }) { mut v =>
+                v.col("list",ui.Box { h: .Fill }) { mut v =>
+                    if shelf { bookcase(s,mut v,width) } else { results(s,mut v) }
+                }
+                inspector(s,mut v,height)
+            }
+        }
+    }
+}
+fn results(s: State,mut v: ui.View<Msg>) {
+    v.scroll(scroll_name(s),ui.Box { h: .Fill,style: panel(mut v) }) { mut v =>
+        if s.first>0u64 { v.spacer("above",.Fill,.Fixed(s.first.to_f32()*77.0)) }
+        for j in 0u64..s.entries.len() {
+            let i = s.first+j
+            let b = s.entries[j]
+            let st = v.style(ui.Style { bg: .Some(if i==s.chosen { gold() } else { paper() }),hover_bg: .Some(cream()) })
+            v.row_at("line",i,ui.Box { h: .Fixed(77.0),align: .Center,pad: ui.Insets.xy(12.0,8.0),gap: 16.0,style: st }) { mut v =>
+                v.on_click(.Act(2u64,i))
+                jacket(mut v,s.covers[j],b,38.0,false)
+                v.col("label",ui.Box { gap: 5.0 }) { mut v =>
+                    v.text_box("title",b[1u64],.Fill,.Fixed(24.0),v.style(font(17.0,ink())))
+                    v.text_box("author",b[2u64],.Fill,.Fixed(20.0),v.style(font(14.0,wine())))
+                }
+                if s.chosen==i { v.label_styled("▸",v.style(font(17.0,wine()))) }
+            }
+        }
+        let rest = s.count-s.first-s.entries.len()
+        if rest>0u64 { v.spacer("below",.Fill,.Fixed(rest.to_f32()*77.0)) }
+    }
+}
+fn bookcase(s: State,mut v: ui.View<Msg>,width:f32) {
+    let size = jacket_size(width)
+    let h = size*1.49+42.0
+    let cols = s.columns
+    v.scroll(scroll_name(s),ui.Box { h: .Fill,style: v.style(ui.Style { bg: .Some(ink()),radius: 6.0 }) }) { mut v =>
+        if s.first>0u64 { v.spacer("above",.Fill,.Fixed((s.first/cols).to_f32()*h)) }
+        for r in 0u64..((s.entries.len()+cols-1u64)/cols) {
+            v.row_at("books",r,ui.Box { align: .End,gap: 15.0,pad: ui.Insets.xy(16.0,9.0) }) { mut v =>
+                for k in 0u64..cols {
+                    let j = r*cols+k
+                    if j < s.entries.len() {
+                        let i = j+s.first
+                        let edge = if s.chosen==i { gold() } else { ink() }
+                        let st = v.style(ui.Style { bg: .Some(edge),hover_bg: .Some(brass()),radius: 4.0 })
+                        v.col_at("book",i,ui.Box { w: .Fixed(size+6.0),style: st,pad: ui.Insets.all(3.0) }) { mut v =>
+                            v.on_click(.Act(2u64,i))
+                            v.describe_click_label(s.entries[j][1u64])
+                            jacket(mut v,s.covers[j],s.entries[j],size,false)
+                        }
+                    }
+                }
+            }
+            v.row_at("wood",r,ui.Box { h: .Fixed(18.0) }) { mut v =>
+                v.image("edge",ui.Size { w: width-436.0,h: 18.0 },s.art[1u64])
+            }
+        }
+        let rest = s.count-s.first-s.entries.len()
+        if rest>0u64 { v.spacer("below",.Fill,.Fixed(((rest+cols-1u64)/cols).to_f32()*h)) }
+    }
+}
+fn inspector(s: State,mut v: ui.View<Msg>,height:f32) {
+    let b = s.selected
+    v.col("inspector",ui.Box { w: .Fixed(380.0),h: .Fill,pad: ui.Insets.all(18.0),gap: 10.0,style: panel(mut v) }) { mut v =>
+        v.scroll("card",ui.Box { h: .Fill }) { mut v =>
+            v.col_at("contents",s.chosen,ui.Box { style:v.style(ui.Style { enter_dy:10.0,transition:.Curve(motion.SWIFT.enter) }),align: .Center,gap: if height<710.0 { 6.0 } else { 10.0 } }) { mut v =>
+            caps(mut v,b[3u64],wine())
+            jacket(mut v,s.hero,b,if height<710.0 { 86.0 } else { 124.0 },false)
+            v.on_click(.Act(20u64,1u64))
+            v.text_box("name",b[1u64],.Fill,.Hug,v.style(ui.Style { text_align: .Some(.Center),..font(22.0,ink()) }))
+            v.text_box("author",b[2u64],.Fill,.Hug,v.style(ui.Style { text_align: .Some(.Center),..font(16.0,wine()) }))
+            v.label_styled(b[6u64],v.style(font(14.0,wine())))
+            stars(mut v,b)
+            if b[9u64].len==0u64 {
+                inset_action(mut v,"want",if b[8u64]=="1" { "✓  On Want to Read" } else { "Want to Read" },.Act(5u64,0u64),b[8u64]=="1")
+            }
+            if height>=710.0 && b[5u64].len>0u64 {
+                rule(mut v)
+                v.text_box("notes",preview_notes(b[5u64]),.Fill,.Hug,v.style(font(15.0,ink())))
+            }
+            }
+        }
+        actions(mut v,b)
+    }
+}
+
+fn stars(mut v: ui.View<Msg>,b: Vec<str>) {
+            let rating = num(b[10u64])
+            v.row("stars",ui.Box { justify: .Center,gap: 5.0 }) { mut v =>
+                for i in 1u64..6u64 {
+                    let hot=v.is_hovered(v.id_at("stamp",i))
+                    v.row_at("stamp",i,ui.Box { w:.Fixed(24.0),h:.Fixed(27.0),align:.Center,justify:.Center }) { mut v =>
+                        v.on_click(.Act(7u64,i))
+                        v.describe_click_label("${i} stars")
+                        let pop=v.spring("press",if hot { 1.0 } else { 0.0 },motion.POP)
+                        let struck=v.spring("gild",if i<=rating { 1.0 } else { 0.0 },motion.SWIFT)
+                        v.label_styled(if i<=rating { "★" } else { "☆" },v.style(ui.Style { font: ui.Font { size_pt: 21.0+pop*3.0+struck }, color: .Some(if hot { brass() } else { wine() }) }))
+                    }
+                }
+            }
+}
+
+fn download_folder(s: State,mut v: ui.View<Msg>) {
+    let direct=s.direct
+    let selected=s.meta[10u64]!="Ask each time" && s.meta[10u64]!="No folder selected"
+    v.col("download-folder",ui.Box { gap: 12.0,pad: ui.Insets.all(16.0),style: panel(mut v) }) { mut v =>
+        caps(mut v,"BOOK DOWNLOADS",wine())
+        v.text_box("location",s.meta[10u64],.Fill,.Hug,v.style(font(16.0,ink())))
+        v.row("folder-actions",ui.Box { gap: 12.0 }) { mut v =>
+            button(mut v,"choose",if selected { "Change folder…" } else { "Choose or create folder…" },.Act(15u64,0u64),true)
+            if selected {
+                if direct { button(mut v,"reveal","Open folder",.Act(27u64,0u64),true) }
+                button(mut v,"reset",if direct { "Ask each time" } else { "Reset folder" },.Act(16u64,0u64),true)
+            }
+        }
+        v.label_styled("Changing folders affects future downloads only.",v.style(font(14.0,wine())))
+    }
+}

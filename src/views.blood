@@ -1,0 +1,586 @@
+namespace room
+fn paper() -> ui.Color { ui.Color.srgb(247u8,235u8,207u8,1.0) }
+fn wine() -> ui.Color { ui.Color.srgb(120u8,55u8,29u8,1.0) }
+fn panel(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(paper()), radius: 7.0, shadow_alpha: 0.28, shadow_blur: 8.0, shadow_dy: 4.0 })
+}
+fn nav(mut v: ui.View<Msg>, name: str, i: u64, active: bool) {
+    let over=v.is_hovered(v.scope_id().child(name))
+    let amount=v.spring(name,if active { 1.0 } else if over { 0.55 } else { 0.0 },motion.SWIFT)
+    let color=if active || over { gold() } else { cream() }
+    v.col(name,ui.Box { w:.Fixed(if i==0u64 { 86.0 } else if i==1u64 { 82.0 } else { 112.0 }),h:.Fixed(46.0),align:.Center,justify:.Center,style:v.style(ui.Style { pressed_opacity:.Some(0.72) }) }) { mut v =>
+        v.on_click(.Act(1u64,i))
+        v.spacer("top",.Fill,.Fixed(9.0))
+        v.label_styled(name,v.style(font(16.0,color)))
+        v.spacer("gap",.Fill,.Fixed(7.0))
+        v.rect("inlay",ui.Box { w:.Fixed(52.0*amount),h:.Fixed(2.0),style:v.style(ui.Style { bg:.Some(gold()),radius:1.0,opacity:amount }) })
+    }
+}
+fn header(s: State, mut v: ui.View<Msg>, width: f32) {
+    v.stack("nav",ui.Box { h: .Fixed(60.0) }) { mut v =>
+        v.image("walnut",ui.Size { w: width, h: 60.0 },s.art[1u64])
+        v.row("links",ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(45.0,0.0),gap: 8.0 }) { mut v =>
+            v.label_styled("❧  Bloodbound",v.style(font(26.0,gold())))
+            v.space()
+            nav(mut v,"For You",0u64,s.tab==0u64)
+            nav(mut v,"My Library",2u64,s.tab==2u64)
+            nav(mut v,"Search",1u64,s.tab==1u64)
+            nav(mut v,"Extensions",3u64,s.tab==3u64)
+            v.space()
+            v.text("settings","⚙",v.style(ui.Style { hover_color:.Some(gold()),..font(26.0,cream()) }))
+            v.on_click(.Act(20u64,2u64))
+            v.describe_click_label("Settings")
+        }
+    }
+    rule(mut v)
+}
+fn draw(s: State, mut v: ui.View<Msg>) {
+    if s.meta.len() == 0u64 { return }
+    let width = v.width()
+    let height = v.height()
+    let setup = s.meta[5u64]=="0"
+    v.stack("room",ui.Box.fill()) { mut v =>
+        if s.meta[5u64]=="locked" {
+            v.image("paper",ui.Size { w:width,h:height },s.art[2u64])
+            v.col("recovery",ui.Box { pad:ui.Insets.all(36.0),gap:14.0 }) { mut v =>
+                v.label_styled("Library protected",v.style(font(30.0,ink())))
+                v.text_box("warning",s.meta[9u64],.Fill,.Hug,v.style(font(16.0,wine())))
+            }
+            return
+        }
+        v.key(.Escape,ui.Mods {},.Close)
+        let lift=v.spring("opening",if s.sheet==1u64 && !s.closing { 0.0 } else { 1.0 },motion.Token { enter:motion.SWIFT.enter,exit:motion.Spring { duration:0.48,bounce:0.0 } })
+        if s.sheet==1u64 && s.count>0u64 {
+            v.image("felt",ui.Size { w:width,h:height },s.art[0u64])
+            book_spread(s,mut v,std.num.min(width-36.0,990.0),std.num.min(height-36.0,760.0),if s.closing { s.fold } else { lift })
+            return
+        }
+        if s.sheet>0u64 {
+            v.image("paper",ui.Size { w: width,h: height },s.art[2u64])
+            sheet_view(s,mut v,height)
+            return
+        }
+        if s.tab == 0u64 && !setup && !s.edit && !s.menu {
+            v.key(.Right,ui.Mods {},.Next)
+            v.key(.Left,ui.Mods {},.Prev)
+            if s.count > 0u64 {
+                v.key(.Space,ui.Mods {},.Act(4u64,0u64))
+                v.key(.Enter,ui.Mods {},.Act(20u64,1u64))
+            }
+        }
+        v.image("mat",ui.Size { w: width,h: height },if s.tab==0u64 && !setup && !s.edit { s.art[0u64] } else { s.art[2u64] })
+        v.col("desk",ui.Box { h:.Fill,style:v.style(ui.Style { enter_dy:-6.0 }) }) { mut v =>
+            if !setup && !s.edit { header(s,mut v,width) }
+            if setup || s.edit { preferences(s,mut v,setup) }
+            else if s.tab==0u64 { lounge(s,mut v,width,height) }
+            else if s.tab==3u64 { sources(s,mut v) }
+            else { catalogue(s,mut v,width,height) }
+        }
+        if s.menu {
+            let overlay = v.style(ui.Style { bg: .Some(ui.Color.srgb(10u8,8u8,6u8,0.38)), overlay: true })
+            v.col("scrim",ui.Box { h: .Fill,style: overlay,align: .End,pad: ui.Insets.xy(124.0,90.0) }) { mut v =>
+                v.on_click(.Close)
+                v.col("options",ui.Box { w: .Fixed(262.0),style: panel(mut v),pad: ui.Insets.all(10.0) }) { mut v =>
+                    for i in 0u64..s.filters.len() {
+                        let st = v.style(ui.Style { radius: 4.0, hover_bg: .Some(gold()) })
+                        v.row_ix(i,ui.Box { style: st,h: .Fixed(28.0),align: .Center,pad: ui.Insets.xy(8.0,0.0) }) { mut v =>
+                            v.on_click(.Act(3u64,i))
+                            v.label_styled(s.filters[i][0u64],v.style(font(15.0,ink())))
+                            if i == s.filter { v.space(); v.label_styled("✓",v.style(font(14.0,wine()))) }
+                        }
+                    }
+                    if s.tab == 0u64 {
+                        rule(mut v)
+                        button(mut v,"adjust","Edit preferences…",.Edit,true)
+                    }
+                }
+            }
+        }
+    }
+}
+fn jacket(mut v: ui.View<Msg>, art: ui.ImageId, b: Vec<str>, width: f32, angle: bool) {
+    if !art.is_none() {
+        if !angle {
+            v.stack("case",ui.Box { w:.Fixed(width),h:.Fixed(width*1.49) }) { mut v =>
+                v.image("art",ui.Size { w:width,h:width*1.49 },art)
+                hinge(mut v,width)
+            }
+            return
+        }
+        v.image("art",ui.Size { w:width*1.26,h:width*1.73 },art)
+    } else if b.len()>14u64 && b[14u64]=="loading" {
+        // Reserve the final dimensions. Never show the generated cloth
+        // edition while there is a real cover in flight.
+        v.col("loading",ui.Box { w:.Fixed(if angle { width*1.26 } else { width }),h:.Fixed(if angle { width*1.73 } else { width*1.49 }),align:.Center,justify:.Center }) { mut v =>
+            v.label_styled("❧",v.style(font(22.0,brass())))
+            if width>120.0 { v.label_styled("Loading cover…",v.style(font(14.0,if angle { cream() } else { wine() }))) }
+        }
+    } else if angle {
+        let board=v.style(ui.Style { bg:.Some(ink()),radius:4.0,shadow_alpha:0.68,shadow_blur:12.0,shadow_dy:10.0 })
+        v.row("hardcover",ui.Box { w:.Hug,h:.Fixed(width*1.49+5.0),style:board,pad:ui.Insets.all(2.0) }) { mut v =>
+            v.stack("wrap",ui.Box { w:.Fixed(width),h:.Fixed(width*1.49) }) { mut v =>
+                cloth_cover(mut v,b,width)
+                hinge(mut v,width)
+            }
+            glaze(mut v,"pages",width*0.075,brass(),cream())
+        }
+    } else { cloth_cover(mut v,b,width) }
+}
+fn cloth_cover(mut v:ui.View<Msg>,b:Vec<str>,width:f32) {
+    if width>=130.0 {
+        let linen=v.style(ui.Style { bg:.Some(ui.Color.srgb(27u8,51u8,72u8,1.0)),radius:3.0 })
+        v.col("cloth",ui.Box { w:.Fixed(width),h:.Fixed(width*1.49),pad:ui.Insets.all(width*0.055),style:linen }) { mut v =>
+            let foil=v.style(ui.Style { border:.Some(brass()),border_w:1.0 })
+            v.col("foil",ui.Box { h:.Fill,align:.Center,pad:ui.Insets.xy(8.0,17.0),style:foil }) { mut v =>
+                v.text_box("title",b[1u64],.Fill,.Fixed(width*0.53),v.style(ui.Style { text_align:.Some(.Center),..font(if b[1u64].len>28u64 { 16.0 } else { 21.0 },cream()) }))
+                v.space()
+                v.label_styled("❧",v.style(font(std.num.min(45.0,width*0.25),gold())))
+                v.space()
+                v.text_box("author",b[2u64],.Fill,.Fixed(29.0),v.style(ui.Style { text_align:.Some(.Center),..font(13.0,gold()) }))
+            }
+        }
+    } else {
+        let cloth = v.style(ui.Style { bg: .Some(wine()),radius: 4.0,border: .Some(brass()),border_w: 2.0, shadow_dy: 5.0,shadow_alpha: 0.45,shadow_blur: 7.0 })
+        v.col("cloth",ui.Box { w: .Fixed(width), h: .Fixed(width*1.49),align: .Center,justify: .Center,gap: 8.0,style: cloth,pad: ui.Insets.all(8.0) }) { mut v =>
+            if width > 80.0 {
+                v.label_styled("✦",v.style(font(20.0,gold())))
+                v.text_box("name",b[1u64],.Fill,.Fixed(width*0.56),v.style(font(if width>140.0 { 20.0 } else { 13.0 },cream())))
+                rule(mut v)
+            } else { v.label_styled("✦",v.style(font(12.0,gold()))) }
+        }
+    }
+}
+fn actions(mut v: ui.View<Msg>, b: Vec<str>) {
+    v.row("actions",ui.Box { gap: 10.0 }) { mut v =>
+        button(mut v,"save",if b[7u64]=="1" { "✓  Saved" } else { "Save to shelf" },.Act(4u64,0u64),true)
+        button(mut v,"details","Details & editions",.Act(20u64,1u64),false)
+    }
+}
+fn pages(mut v: ui.View<Msg>, n: u64, count: u64) {
+    button(mut v,"prev","‹",.Prev,true)
+    v.label_styled("${n}  /  ${count}",v.style(font(14.0,cream())))
+    button(mut v,"next","›",.Next,true)
+}
+fn lounge(s: State, mut v: ui.View<Msg>, width: f32, height: f32) {
+    let rail = if height<690.0 { 143.0 } else { std.num.min(202.0,(height-60.0)*0.258) }
+    let cover = std.num.min(252.0,(height-rail-265.0)/1.5)
+    v.col("inner",ui.Box { h: .Fill,pad: ui.Insets.xy(45.0,0.0) }) { mut v =>
+        v.row("tools",ui.Box { h: .Fixed(64.0),align: .Center,gap: 13.0 }) { mut v =>
+            caps(mut v,"✦    THE READING ROOM",gold())
+            v.space()
+            let filter = s.filters[s.filter][0u64]
+            v.text("genre","${filter}    ▾",v.style(font(16.0,cream())))
+            v.on_click(.Menu)
+            if s.count > 0u64 { pages(mut v,s.chosen+1u64,s.count) }
+        }
+        rule(mut v)
+        if s.count == 0u64 {
+            v.col("empty",ui.Box { h: .Fill,align: .Center,justify: .Center,gap: 20.0 }) { mut v =>
+                v.label_styled("No unread books in this selection",v.style(font(24.0,cream())))
+                button(mut v,"adjust","Edit preferences…",.Edit,true)
+            }
+        } else {
+            let b = s.selected
+            v.row("feature",ui.Box { h: .Fill,align: .Center,justify: .Center,gap: width*0.059 }) { mut v =>
+                let hovered=v.is_hovered(v.id_at("jacket",s.chosen))
+                let reach=v.spring("reach",if hovered { 1.0 } else { 0.0 },motion.POP)
+                let frame=v.style(ui.Style { enter_dy:16.0,transition:.Curve(motion.GLIDE.enter),pressed_opacity:.Some(0.84) })
+                v.row_at("jacket",s.chosen,ui.Box { w: .Fixed(cover*1.26),justify: .Center,align: .Center,style: frame }) { mut v =>
+                    v.on_click(.Act(20u64,1u64))
+                    v.describe_click_label(b[1u64])
+                    jacket(mut v,s.hero,b,cover*(1.0+reach*0.045),true)
+                }
+                v.col_at("card",s.chosen,ui.Box { w: .Fixed(width*0.46),gap: if height < 730.0 { 8.0 } else { 13.0 },style:v.style(ui.Style { fade_enter:true,enter_dy:7.0,transition:.Curve(motion.SWIFT.enter) }) }) { mut v =>
+                    let g = b[3u64]
+                    let year = b[4u64]
+                    caps(mut v,if year.len>0u64 { "${g}    ·    ${year}" } else { g },gold())
+                    let title = b[1u64]
+                    let size:f32 = if title.len>30u64 { 26.0 } else if title.len>21u64 || width<1030.0 { 32.0 } else { 41.0 }
+                    let title_height = if title.len>26u64 && width<1060.0 || title.len>38u64 { size*2.36 } else { size*1.25 }
+                    v.text_box("title",balanced_title(mut v,title,size,width*0.46),.Fill,.Fixed(title_height),v.style(font(size,cream())))
+                    v.text_box("by",b[2u64],.Fill,.Fixed(23.0),v.style(font(17.0,cream())))
+                    rule(mut v)
+                    v.text_box("story",preview_notes(b[5u64]),.Fill,.Fixed(if height < 730.0 { 42.0 } else if b[5u64].len<65u64 { 25.0 } else { 68.0 }),v.style(ui.Style { clip_children: true,..font(16.0,cream()) }))
+                    actions(mut v,b)
+                }
+            }
+            v.row("line",ui.Box { h: .Fixed(1.0) }) { mut v => rule(mut v) }
+            v.row("caption",ui.Box { h: .Fixed(43.0),align: .Center }) { mut v =>
+                caps(mut v,"ON THE RAIL",gold())
+                v.space()
+                v.label_styled("Select a spine to preview",v.style(font(15.0,gold())))
+            }
+            v.row("books",ui.Box { h: .Fixed(rail+10.0),align: .End,justify: .Center,gap: 2.0 }) { mut v =>
+                if s.direct { v.image("left",ui.Size { w:40.0,h:72.0 },s.art[3u64]) } else { bookend(mut v,"left",false) }
+                for j in 0u64..s.entries.len() {
+                    let i = j+s.first
+                    let variance:f32=match i%4u64 { 0u64 => 3.0, 1u64 => -5.0, 2u64 => 5.0, _ => -3.0 }
+                    let sw=std.num.min(78.0,(width-190.0)/s.page.to_f32()-2.0)+variance
+                    let hot = v.is_hovered(v.id_at("bound",i))
+                    let bh = rail-((i*17u64)%21u64).to_f32()
+                    v.col_at("bound",i,ui.Box { w: .Fixed(sw),h: .Fill,justify: .End }) { mut v =>
+                        v.on_click(.Act(2u64,i))
+                        v.describe_click_label(s.entries[j][1u64])
+                        let current=s.chosen==i
+                        let lifted=v.spring("lift",if current { 9.0 } else if hot { 6.0 } else { 0.0 },motion.LEAD)
+                        let focus=v.spring("shine",if current || hot { 1.0 } else { 0.0 },motion.LEAD)
+                        let rim=if current { ui.Color.srgb(243u8,206u8,131u8,1.0) } else { ui.Color.srgb(255u8,255u8,255u8,0.17) }
+                        let binding=v.style(ui.Style { bg:.Some(ink()),radius:4.0,shadow_alpha:0.6,shadow_blur:2.0+focus*3.0,shadow_dy:1.0+focus*4.0,pressed_opacity:.Some(0.78),clip_children:true })
+                        v.stack("leather",ui.Box { w:.Fixed(sw),h:.Fixed(bh),style:binding }) { mut v =>
+                            if s.covers[j].is_none() {
+                                cloth_spine(mut v,s.entries[j][1u64],sw,bh,i)
+                            } else { v.image("spine",ui.Size { w:sw,h:bh },s.covers[j]) }
+                            let light=ui.Color.srgb(255u8,255u8,255u8,0.11*focus)
+                            let clear=ui.Color.srgb(255u8,255u8,255u8,0.0)
+                            v.row("round",ui.Box { h:.Fill }) { mut v =>
+                                glaze(mut v,"left",sw*(0.22+0.10*focus),clear,light)
+                                glaze(mut v,"right",sw*(0.26-0.10*focus),light,clear)
+                            }
+                            v.rect("rim",ui.Box { w:.Fill,h:.Fill,style:v.style(ui.Style { border:.Some(rim),border_w:if current { 1.6 } else { 0.7 },radius:4.0 }) })
+                        }
+                        v.spacer("air",.Fill,.Fixed(lifted))
+                    }
+                }
+                if s.direct { v.image("right",ui.Size { w:40.0,h:72.0 },s.art[4u64]) } else { bookend(mut v,"right",true) }
+            }
+        }
+    }
+    v.image("ledge",ui.Size { w: width,h: 28.0 },s.art[1u64])
+}
+fn sheet_view(s: State,mut v: ui.View<Msg>,height: f32) {
+    let title = if s.sheet==73u64 { "Import from GitHub" } else if s.sheet==2u64 { "Settings" } else if s.sheet==4u64 { s.db.account.name } else if s.sheet==15u64 { "Download folder" } else if s.sheet==14u64 { "Import JSON" } else if s.sheet==32u64 { "Choose EPUB for draft" } else { "Import Goodreads CSV" }
+    v.col("folio",ui.Box { h: .Fill,pad: ui.Insets.xy(38.0,26.0),gap: 18.0 }) { mut v =>
+        v.row("heading",ui.Box { align: .Center }) { mut v =>
+            v.label_styled(title,v.style(font(30.0,ink())))
+            v.space()
+            close_button(mut v,.Close)
+        }
+        rule(mut v)
+        if s.meta[9u64].len>0u64 { v.label_styled(s.meta[9u64],v.style(font(15.0,wine()))) }
+        if s.sheet==2u64 {
+            v.scroll("settings",ui.Box { h: .Fill,pad: ui.Insets.all(10.0),gap: 18.0 }) { mut v =>
+                if !s.offline { download_folder(s,mut v) }
+                if s.direct {
+                    v.col("mail",ui.Box { gap: 12.0,pad: ui.Insets.all(16.0),style: panel(mut v) }) { mut v =>
+                        caps(mut v,"SEND TO KINDLE",wine())
+                        v.row("address",ui.Box { gap: 10.0 }) { mut v =>
+                            v.field("kindle","reader@kindle.com",s.draft,field(mut v),|move q| .Draft(move q))
+                            button(mut v,"save","Save address",.Act(28u64,0u64),false)
+                        }
+                        v.row("compose",ui.Box { gap: 12.0 }) { mut v =>
+                            button(mut v,"draft","Compose email…",.Act(30u64,0u64),true)
+                            button(mut v,"eml","Save .eml…",.Act(32u64,0u64),true)
+                            button(mut v,"upload","Web upload ↗",.Act(29u64,0u64),true)
+                        }
+                        v.label_styled("Review the draft before sending. Saved .eml files go beside the chosen EPUB.",v.style(font(14.0,wine())))
+                    }
+                }
+                button(mut v,"edit","History & preferences",.Edit,false)
+            }
+        } else if s.sheet==4u64 {
+            if s.db.account.installed { account_view(s,mut v) } else { v.label_styled("This build has no account adapter. Sign-in is disabled.",v.style(font(18.0,wine()))) }
+        } else {
+            if s.sheet==73u64 {
+                v.text_box("guide","Paste a public GitHub repository. Choose the regular catalog or account sources. Only sign in to hosts you trust.",.Fill,.Hug,v.style(font(17.0,ink())))
+            }
+            v.field("path",if s.sheet==73u64 { "https://github.com/owner/repository" } else { "Enter the full local path" },s.draft,field(mut v),|move q| .Draft(move q))
+            if s.sheet==73u64 { button(mut v,"accounts","Import account sources",.Accounts,true) }
+            button(mut v,"submit",if s.sheet==73u64 { "Import catalog" } else if s.sheet==15u64 { "Use this folder" } else if s.sheet==32u64 { "Save .eml" } else { "Import" },.Submit,false)
+        }
+    }
+}
+fn account_view(s: State, mut v: ui.View<Msg>) {
+    let host=s.meta[18u64]
+    v.col("account",ui.Box { pad: ui.Insets.all(24.0),gap: 18.0,style: panel(mut v) }) { mut v =>
+        caps(mut v,"LIBRARY ACCOUNT",wine())
+        if s.db.account.manifest.len>0u64 {
+            v.text_box("hosts",s.db.account.config[3u64],.Fill,.Hug,v.style(font(16.0,wine())))
+        }
+        if s.meta[19u64]!="0" {
+            button(mut v,"cancel","Cancel",.Act(48u64,0u64),true)
+        } else if host.len>0u64 {
+            v.label_styled("Signed in · ${host}",v.style(font(22.0,ink())))
+            button(mut v,"forget","Disconnect",.Act(42u64,0u64),false)
+        } else {
+            v.text_box("info","Sign in to discover the service and review its address. Your password is never saved. Find editions unlocks the saved session on first use.",.Fill,.Hug,v.style(font(17.0,ink())))
+            v.row("links",ui.Box { gap: 12.0 }) { mut v =>
+                button(mut v,"login","Sign in…",.Act(40u64,0u64),false)
+                button(mut v,"load","Unlock saved session",.Act(41u64,0u64),true)
+                button(mut v,"delete","Remove saved session",.Act(42u64,0u64),true)
+            }
+        }
+        rule(mut v)
+        v.text_box("privacy","The session stays in memory until you disconnect or quit. Disabling the extension hides it without deleting the saved session.",.Fill,.Hug,v.style(font(15.0,wine())))
+    }
+}
+fn account_source(s: State,item:Vec<str>, mut v: ui.View<Msg>,busy: bool) {
+    let target=s.meta[21u64]
+    v.col("account_source",ui.Box { gap: 12.0,pad: ui.Insets.xy(2.0,5.0) }) { mut v =>
+        if s.editions.len()==0u64 { v.row("top",ui.Box { align: .Center,gap: 9.0 }) { mut v =>
+            v.label_styled(item[0u64],v.style(font(17.0,ink())))
+            v.space()
+            if !busy {
+                compact_button(mut v,"english",if item[6u64]=="1" { "✓ English only" } else { "All languages" },.Act(44u64,num(item[5u64])),true)
+                compact_button(mut v,"find","Find editions",.Act(43u64,num(item[5u64])),false)
+            }
+        }
+        }
+        if target.len>0u64 {
+            v.text_box("prompt","Download from ${target}? Only continue if you trust this file host. No session cookie will be sent.",.Fill,.Hug,v.style(font(16.0,ink())))
+            v.row("confirm",ui.Box { gap: 12.0 }) { mut v =>
+                compact_button(mut v,"no","Cancel",.Act(47u64,0u64),true)
+                compact_button(mut v,"yes","Download",.Act(46u64,0u64),false)
+            }
+        } else if !busy {
+            for i in 0u64..s.editions.len() {
+                if i>0u64 { v.col_at("divider",i,ui.Box {}) { mut v => rule(mut v) } }
+                v.row_ix(i,ui.Box { gap: 10.0,align: .Center }) { mut v =>
+                    v.text_box("label",s.editions[i][1u64],.Fill,.Hug,v.style(ui.Style { font:ui.Font { size_pt:14.0 },color:.Some(ink()) }))
+                    v.text_box("year",s.editions[i][3u64],.Fixed(42.0),.Hug,v.style(font(14.0,wine())))
+                    v.text_box("lang",s.editions[i][4u64],.Fixed(72.0),.Hug,v.style(font(14.0,wine())))
+                    compact_button(mut v,"get","Save EPUB",.Act(45u64,i),true)
+                }
+            }
+        }
+    }
+}
+
+fn felt_margin(mut v:ui.View<Msg>,key:str,w:f32,h:f32) {
+    v.row(key,ui.Box { w:.Fixed(w),h:.Fixed(h) }) { mut v =>
+        v.on_click(.Close)
+        v.describe_click_label("Close book details")
+    }
+}
+fn book_spread(s:State,mut v:ui.View<Msg>,w:f32,h:f32,lift:f32) {
+    let b=s.selected
+    let direct=s.direct
+    let busy=direct && (s.meta[15u64]=="1" || s.meta[19u64]!="0" || s.meta[21u64].len>0u64)
+    let list=direct && s.editions.len()>0u64
+    let cover=std.num.min(w*0.32-60.0,161.0+(h-556.0)*0.58)
+    let x=(v.width()-w)*0.5
+    let y=(v.height()-h)*0.5
+    let travel=lift*6.0
+    v.col("margins",ui.Box.fill()) { mut v =>
+        felt_margin(mut v,"top",v.width(),y+travel)
+        v.row("sides",ui.Box { h:.Fixed(h) }) { mut v =>
+            felt_margin(mut v,"left",x,h)
+            v.space()
+            felt_margin(mut v,"right",x,h)
+        }
+        felt_margin(mut v,"bottom",v.width(),y-travel)
+    }
+    let binding=v.style(ui.Style { group_opacity:true,opacity:std.num.min(1.0,(1.0-lift)*3.2),bg:.Some(ink()),radius:9.0,border:.Some(brass()),border_w:2.0,shadow_alpha:0.65,shadow_dy:7.0+lift*5.0,shadow_blur:14.0+lift*6.0,gradient:.Some(ui.Gradient { from:wine(),to:ink(),vertical:true }) })
+    v.col("openBook",ui.Box { h:.Fill,align:.Center,justify:.Center }) { mut v =>
+        v.spacer("travel",.Fill,.Fixed(travel*2.0))
+        v.col("binding",ui.Box { w:.Fixed(w),h:.Fixed(h),style:binding,pad:ui.Insets.all(6.0) }) { mut v =>
+            v.stack("spread",ui.Box.fill()) { mut v =>
+                v.image("paper",ui.Size { w:w-12.0,h:h-12.0 },s.art[2u64])
+                v.row("pages",ui.Box { h:.Fill,gap:13.0,pad:ui.Insets.xy(24.0,20.0) }) { mut v =>
+                    v.col("front",ui.Box { style:v.style(ui.Style { opacity:std.num.min(1.0,std.num.max(0.0,(0.63-lift)*3.2)),group_opacity:true }),w:.Fixed(w*0.32-44.0),align:.Center,gap:9.0,pad:ui.Insets.xy(0.0,2.0) }) { mut v =>
+                        v.col("coverWell",ui.Box { h:.Fixed(cover*1.49+16.0),align:.Center,justify:.Center,style:v.style(ui.Style { clip_children:true }) }) { mut v =>
+                            v.row("bound",ui.Box { w:.Hug,pad:ui.Insets.all(2.0),style:v.style(ui.Style { bg:.Some(ink()),radius:4.0,shadow_alpha:0.5,shadow_dy:4.0+lift*2.0,shadow_blur:6.0+lift*3.0 }) }) { mut v =>
+                                jacket(mut v,s.hero,b,cover+lift*4.0,false)
+                                glaze(mut v,"edge",4.0+lift*1.5,brass(),cream())
+                            }
+                        }
+                        stars(mut v,b)
+                        v.label_styled(if num(b[10u64])==0u64 { "Rate this book" } else { "Click your rating to clear" },v.style(font(13.0,wine())))
+                        if b[9u64]!="read" { button(mut v,"read","Mark as read",.Act(6u64,0u64),false) }
+                        else { caps(mut v,"READ",wine()) }
+                        if b[9u64].len==0u64 {
+                            compact_button(mut v,"want",if b[8u64]=="1" { "✓ On Want to Read" } else { "Want to Read" },.Act(5u64,0u64),true)
+                        }
+                        compact_button(mut v,"save",if b[7u64]=="1" { "✓ Saved" } else { "Save to shelf" },.Act(4u64,0u64),true)
+                        v.row("links",ui.Box { w:.Hug,gap:16.0 }) { mut v =>
+                            v.text("record",if b[11u64].starts_with("OL") { "Open Library ↗" } else { "Gutenberg ↗" },v.style(font(14.0,wine())))
+                            v.on_click(.Act(18u64,0u64))
+                        }
+                        caps(mut v,b[11u64],wine())
+                    }
+                    v.row("fold",ui.Box { w:.Fixed(20.0),h:.Fill }) { mut v =>
+                        let shade=ui.Color.srgb(78u8,42u8,18u8,0.34+lift*0.36)
+                        let clear=ui.Color.srgb(78u8,42u8,18u8,0.0)
+                        glaze(mut v,"valley",9.0,clear,shade)
+                        glaze(mut v,"seam",3.0,shade,cream())
+                        glaze(mut v,"rise",8.0,cream(),clear)
+                    }
+                    v.col("details",ui.Box { h:.Fill,gap:12.0 }) { mut v =>
+                        v.row("heading",ui.Box { align:.Center }) { mut v =>
+                            caps(mut v,b[3u64],wine())
+                            v.space()
+                            let offer=s.db.offer
+                            if s.direct && s.store_supported {
+                                if offer=="checking" { v.label_styled("Checking…",v.style(font(14.0,wine()))) }
+                                else if offer!="included" {
+                                    compact_button(mut v,"checkKu",if offer=="" { "Check Kindle Unlimited" } else { "Unconfirmed · Retry" },.Act(93u64,0u64),false)
+                                }
+                                v.spacer("storeGap",.Fixed(9.0),.Fixed(1.0))
+                            }
+                            compact_button(mut v,"kindle",if offer=="included" { "Read with Kindle Unlimited ↗" } else { "Amazon ↗" },.Act(24u64,0u64),true)
+                            v.spacer("closeGap",.Fixed(12.0),.Fixed(1.0))
+                            close_button(mut v,.Close)
+                        }
+                        v.scroll("metadata",ui.Box { h:.Fixed(std.num.min(159.0,h*0.255)) }) { mut v =>
+                            v.col("notes",ui.Box { gap:10.0 }) { mut v =>
+                                v.text_box("title",b[1u64],.Fill,.Hug,v.style(font(if b[1u64].len>34u64 { 25.0 } else { 26.0 },ink())))
+                                v.text_box("by",b[2u64],.Fill,.Hug,v.style(ui.Style { font:ui.Font { size_pt:17.0 },color:.Some(wine()) }))
+                                v.label_styled(b[6u64],v.style(ui.Style { font:ui.Font { face:ui.FACE_USER+1u8,size_pt:14.0 },color:.Some(wine()) }))
+                                v.text_box("subjects",b[5u64],.Fill,.Hug,v.style(ui.Style { font:ui.Font { size_pt:14.0 },color:.Some(ink()) }))
+                            }
+                        }
+                        rule(mut v)
+                        v.row("sources",ui.Box { align:.Center }) { mut v =>
+                            v.label_styled(if list { s.db.account.name } else { "Download sources" },v.style(ui.Style { font:ui.Font { face:ui.FACE_USER+1u8,size_pt:20.0 },color:.Some(ink()) }))
+                            v.space()
+                            if list && !busy { inset_action(mut v,"back","‹ Back to sources",.Act(49u64,0u64),false) }
+                        }
+                        if direct && s.meta[16u64]=="1" && s.meta[9u64].len>0u64 { v.text_box("savedNote",s.meta[9u64],.Fill,.Hug,v.style(font(14.0,wine()))) }
+                        if direct && (s.meta[19u64]!="0" || s.meta[15u64]=="1" || s.meta[16u64]=="1") {
+                            v.row("progress",ui.Box { w: .Hug,gap: 12.0 }) { mut v =>
+                                if s.meta[19u64]!="0" { compact_button(mut v,"stop","Cancel request",.Act(48u64,0u64),false) }
+                                if s.meta[15u64]=="1" { compact_button(mut v,"cancel","Cancel download",.Act(26u64,0u64),false) }
+                                if s.meta[16u64]=="1" {
+                                    compact_button(mut v,"reveal","Show saved file",.Act(27u64,1u64),true)
+                                    compact_button(mut v,"mail","Email to Kindle…",.Act(31u64,0u64),false)
+                                }
+                            }
+                        }
+                        v.scroll(if list { "editions" } else { "providers" },ui.Box { h:.Fill }) { mut v =>
+                            v.col(if list { "choices" } else { "offers" },ui.Box { style:v.style(ui.Style { fade_enter:true,enter_dy:5.0 }),gap:16.0,pad:ui.Insets.all(7.0) }) { mut v =>
+                                for item in s.sources {
+                                    if direct && item[3u64]=="account" && item[2u64]=="1" {
+                                        let slot=num(item[5u64])
+                                        if (list || busy) && slot!=s.db.account.slot { continue }
+                                        v.col_at("accountRow",slot,ui.Box {}) { mut v => account_source(s,item,mut v,busy) }
+                                    }
+                                }
+                                if !list {
+                                    let available=false
+                                    for i in 0u64..s.sources.len() {
+                                        if s.sources[i][2u64]=="1" {
+                                            available=true
+                                            if direct && s.sources[i][3u64]=="account" { continue }
+                                            v.row_ix(i,ui.Box { gap: 8.0,align: .Center }) { mut v =>
+                                                v.col("provider",ui.Box { gap: 3.0 }) { mut v =>
+                                                    v.text_box("name",s.sources[i][0u64],.Fill,.Hug,v.style(font(17.0,ink())))
+                                                    v.text_box("domain",s.sources[i][1u64],.Fill,.Hug,v.style(font(13.0,wine())))
+                                                }
+                                                if !busy {
+                                                    let action=s.sources[i][4u64]
+                                                    if action=="1" || action=="2" {
+                                                        let label=if action=="2" { "Search catalog ↗" } else if direct { "Download EPUB" } else if i==0u64 { "Save EPUB" } else { "Open EPUB ↗" }
+                                                        compact_button(mut v,"edition",label,.Act(25u64,i),false)
+                                                    } else { v.label_styled("No matching EPUB",v.style(font(14.0,wine()))) }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if !available { v.label_styled("Enable a source in Extensions.",v.style(font(15.0,wine()))) }
+                                }
+                            }
+                        }
+                        v.text_box("status",if (!direct || s.meta[16u64]!="1") && s.meta[9u64].len>0u64 { s.meta[9u64] } else { "Only download editions you have permission to use." },.Fill,.Hug,v.style(font(13.0,wine())))
+                    }
+                }
+            }
+        }
+    }
+    if lift>0.055 && !(s.selected.len()>14u64 && s.selected[14u64]=="loading") { turn_cover(s,mut v,w,h,lift,travel) }
+}
+
+// Project the rotating board about a vertical hinge. The stationary page
+// beneath it keeps its final line breaks and hit targets throughout the turn.
+fn turn_cover(s:State,mut v:ui.View<Msg>,w:f32,h:f32,lift:f32,travel:f32) {
+    let face=std.f32.cos((1.0-lift)*2.25)
+    let front=face>=0.0
+    let half=(w-12.0)*0.5
+    let high=h-12.0
+    let wide=std.num.min(half,high/1.49)
+    let projection=if front { face } else { -face/0.628174 }
+    let spine=w*0.32-10.0
+    let span=std.num.max(4.0,(if front { wide } else { spine-6.0 })*projection)
+    let hingeX=(v.width()-w)*0.5+spine
+    let left=if front { hingeX } else { hingeX-span }
+    let alpha=if front { 1.0 } else { std.num.min(1.0,(lift-0.055)/0.105) }
+    let rise=1.0-projection
+    let board=v.style(if !front { ui.Style { opacity:alpha } } else { ui.Style { radius:4.0,group_opacity:true,opacity:alpha,shadow_alpha:0.55*alpha,shadow_blur:6.0+rise*15.0,shadow_dy:4.0+rise*6.0,bg:.Some(ink()),clip_children:true } })
+    v.row("turn",ui.Box { h:.Fill,align:.Center }) { mut v =>
+        v.spacer("offset",.Fixed(left),.Fill)
+        v.col("rotation",ui.Box { w:.Fixed(span),gap:0.0 }) { mut v =>
+            v.spacer("travel",.Fill,.Fixed(travel*2.0))
+            v.stack("board",ui.Box { w:.Fixed(span),h:.Fixed(high),style:board }) { mut v =>
+                if !front {
+                    // Let the gleam pass across the revealed jacket without obscuring it.
+                    let band=std.num.min(36.0,span)*0.5
+                    let clear=ui.Color.srgb(255u8,240u8,200u8,0.0)
+                    let goldLight=ui.Color.srgb(255u8,240u8,200u8,0.30)
+                    v.row("glint",ui.Box { h:.Fill }) { mut v =>
+                        glaze(mut v,"catch",band,clear,goldLight)
+                        glaze(mut v,"fall",band,goldLight,clear)
+                    }
+                    return
+                }
+                v.on_click(.Act(0u64,0u64))
+                if !s.hero.is_none() {
+                    v.image("jacket",ui.Size { w:span,h:high },s.hero)
+                    hinge(mut v,span)
+                } else {
+                    v.image("vellum",ui.Size { w:span,h:high },s.art[2u64])
+                }
+                let shade=ui.Color.srgb(56u8,23u8,9u8,0.12+rise*0.50)
+                let glow=ui.Color.srgb(255u8,240u8,194u8,rise*0.22)
+                v.row("curve",ui.Box { h:.Fill }) { mut v =>
+                    glaze(mut v,"bend",span-2.0,if front { shade } else { glow },if front { glow } else { shade })
+                    glaze(mut v,"gilt",2.0,cream(),brass())
+                }
+            }
+        }
+    }
+}
+
+fn preview_notes(raw:str) -> str {
+    if !raw.contains(" · ") { return raw.clone() }
+    let result=""
+    let count=0u64
+    for item in raw.split(" · ") {
+        let key=std.text.lower(std.text.trim(item))
+        if key.len==0u64 || key=="fiction" || key=="fiction, general" || key=="general" { continue }
+        if std.text.lower(result).contains(key) { continue }
+        if result.len>0u64 && result.len+item.len>78u64 { continue }
+        result=if count==0u64 { item.clone() } else { "${result} · ${item}" }
+        count+=1u64
+        if count==3u64 { break }
+    }
+    if count==0u64 { "Fiction" } else { result.clone() }
+}
+
+fn balanced_title(mut v:ui.View<Msg>,title:str,pt:f32,width:f32) -> str {
+    let face=ui.Font { face:ui.FACE_USER+1u8,size_pt:pt }
+    if title.len>120u64 || v.measure_text(title,face)<=width { return title.clone() }
+    let best=width
+    let result=title.clone()
+    for i in 1u64..title.len {
+        if title.byte(i)!=32u8 { continue }
+        let left=title[0u64..i]
+        let right=title[i+1u64..title.len]
+        let a=v.measure_text(left,face)
+        let b=v.measure_text(right,face)
+        let diff=std.num.max(a,b)-std.num.min(a,b)
+        if a<=width && b<=width && diff<best { best=diff; result="${left}\n${right}" }
+    }
+    result.clone()
+}
+
+fn cloth_spine(mut v:ui.View<Msg>,title:str,w:f32,h:f32,i:u64) {
+    let dye=match i%4u64 {
+        0u64 => wine(), 1u64 => ui.Color.srgb(34u8,59u8,82u8,1.0),
+        2u64 => ui.Color.srgb(46u8,77u8,56u8,1.0), _ => ui.Color.srgb(105u8,61u8,35u8,1.0)
+    }
+    let leather=v.style(ui.Style { bg:.Some(dye),border:.Some(brass()),border_w:1.0,radius:4.0 })
+    v.col("binding",ui.Box { w:.Fixed(w),h:.Fixed(h),style:leather,pad:ui.Insets.xy(5.0,9.0),align:.Center,gap:5.0 }) { mut v =>
+        rule(mut v)
+        v.label_styled("✦",v.style(font(12.0,gold())))
+        v.text_box("title",title,.Fill,.Fill,v.style(ui.Style { text_align:.Some(.Center),..font(12.0,cream()) }))
+        rule(mut v)
+    }
+}

@@ -1,0 +1,64 @@
+namespace room
+
+// Some writers set legacy enhanced-deflate / patched-data bits on plain
+// stored or deflated files. Work on a copy and never extract any paths.
+// Only accept the repair after a full independent ZIP and CRC pass.
+fn legacy_error(e:zip.Error) -> bool {
+    match e {
+        .Unsupported { feature } => match feature {
+            .EnhancedDeflate => true
+            .PatchedData => true
+            _ => false
+        }
+        _ => false
+    }
+}
+fn legacy_flags(data:[u8],mut copy:std.bytes.Bytes) -> u64 {
+    let n=data.len()
+    if n<22u64 || n>64000000u64 { return 0u64 }
+    let end=n-22u64
+    while std.bytes.load_u32_le(data,end)!=0x06054b50u32 || end+22u64+std.bytes.load_u16_le(data,end+20u64).to_u64()!=n {
+        if end==0u64 || n-end>=65557u64 { return 0u64 }
+        end-=1u64
+    }
+    if std.bytes.load_u32_le(data,end+4u64)!=0u32 { return 0u64 }
+    let count=std.bytes.load_u16_le(data,end+10u64).to_u64()
+    if count>16384u64 || count!=std.bytes.load_u16_le(data,end+8u64).to_u64() { return 0u64 }
+    let directory=std.bytes.load_u32_le(data,end+16u64).to_u64()
+    if directory+std.bytes.load_u32_le(data,end+12u64).to_u64()!=end { return 0u64 }
+    let pos=directory
+    let changed=0u64
+    for i in 0u64..count {
+        if pos+46u64>end || std.bytes.load_u32_le(data,pos)!=0x02014b50u32 { return 0u64 }
+        let local=std.bytes.load_u32_le(data,pos+42u64).to_u64()
+        if local+30u64>directory || std.bytes.load_u32_le(data,local)!=0x04034b50u32 { return 0u64 }
+        let method=std.bytes.load_u16_le(data,pos+10u64)
+        if (method!=0u16 && method!=8u16) || method!=std.bytes.load_u16_le(data,local+8u64) { return 0u64 }
+        let a=data[pos+8u64]
+        let b=data[local+6u64]
+        if (a&0xcfu8)!=(b&0xcfu8) || ((a|b)&0xc1u8)!=0u8 { return 0u64 }
+        if ((a|b)&0x30u8)!=0u8 {
+            if changed==0u64 {
+                copy=std.bytes.Bytes.zeroed(n)
+                copy.copy_from_slice(0u64,data,0u64,n)
+            }
+            copy.set(pos+8u64,a&0xcfu8)
+            copy.set(local+6u64,b&0xcfu8)
+            changed+=1u64
+        }
+        pos+=46u64+std.bytes.load_u16_le(data,pos+28u64).to_u64()+std.bytes.load_u16_le(data,pos+30u64).to_u64()+std.bytes.load_u16_le(data,pos+32u64).to_u64()
+    }
+    if pos==end { changed } else { 0u64 }
+}
+
+fn checked_repair(data:[u8],mut copy:std.bytes.Bytes,original:str) -> str {
+    if legacy_flags(data,mut copy)==0u64 { return original.clone() }
+    let opts=zip.Options { max_archive_bytes:64000000u64,max_inflate_bytes:64000000u64 }
+    let archive=try { zip.Archive.from_bytes_with(copy.view_of(),opts)? } catch { e => return archive_error(e) }
+    let problem=check_metadata(archive)
+    if problem.len>0u64 { return problem.clone() }
+    for i in 0u64..archive.entries().len() {
+        let _=try { archive.bytes_at(i,opts)? } catch { e => return archive_error(e) }
+    }
+    ""
+}
