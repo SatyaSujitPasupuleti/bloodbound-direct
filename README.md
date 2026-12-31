@@ -1,8 +1,10 @@
 # Bloodbound Direct
 
-Choose your next book from a reading room shaped by what you already enjoy. Bring a Goodreads export, type a few favorites or pick genres. Bloodbound ranks the shelves on your computer, so you can start without creating another account.
+| Reading Room | Book Details |
+| :---: | :---: |
+| ![The reading room with a recommendation and a shelf of book spines](https://github.com/SatyaSujitPasupuleti/bloodbound-direct/releases/download/v0.1.1/reading-room.png) | ![Pride and Prejudice with rating controls, reading lists and a Project Gutenberg download](https://github.com/SatyaSujitPasupuleti/bloodbound-direct/releases/download/v0.1.1/book-details.png) |
 
-![The reading room with a recommendation and a shelf of book spines](https://github.com/SatyaSujitPasupuleti/bloodbound-direct/releases/download/v0.1.1/reading-room.png)
+Choose your next book from a reading room shaped by what you already enjoy. Bring a Goodreads export, type a few favorites or pick genres. Bloodbound ranks the shelves on your computer, so you can start without creating another account.
 
 ## Find something to read
 
@@ -10,8 +12,6 @@ Choose your next book from a reading room shaped by what you already enjoy. Brin
 2. **Explore For You.** Turn through recommendations, open a cover for details, and rate books you’ve read. Save promising titles to **My Library** or mark them **Want to Read**.
 3. **Go beyond the shelf.** Search Open Library for more titles. Open a book to see available sources, look it up on Amazon or check for a Kindle Unlimited offer on macOS.
 4. **Keep a copy.** When a source offers an EPUB you have permission to use, choose an edition. Set a destination in **Settings → Book Downloads**. After saving, reveal the file or prepare an email draft for Kindle.
-
-![Pride and Prejudice with rating controls, reading lists and a Project Gutenberg download](https://github.com/SatyaSujitPasupuleti/bloodbound-direct/releases/download/v0.1.1/book-details.png)
 
 ## Get started
 
