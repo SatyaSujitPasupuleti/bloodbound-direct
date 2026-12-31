@@ -3,6 +3,7 @@ set -eu
 export BLOOD_CACHE_DIR="${BLOOD_CACHE_DIR:-$(mktemp -d)}"
 cd "$(dirname "$0")/.."
 if [ -f ../bloodbound-extensions/catalog.json ]; then cmp ../bloodbound-extensions/catalog.json resources/catalog.json; fi
+bash tests/packages.sh
 bash tests/package-resources.sh
 bash scripts/resources.sh
 cd .build

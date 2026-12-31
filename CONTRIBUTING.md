@@ -6,9 +6,25 @@ Keep recommendation, storage and interaction logic in Blood. Use native bindings
 
 See [shared setup](README.md#build-from-source) and the experimental [Windows](README.md#windows-experimental) and [Linux](README.md#linux-experimental) build instructions. For cross-compilation and native test coverage, see the [desktop guide](docs/desktop.md).
 
+## Blood packages
+
+`workspace.blood` pins the compiler. `src/package.blood` declares the four direct packages and limits UI callbacks. Commit those manifests and the generated `package.lock` together. Keep downloaded sources in the user cache outside Git (`~/.cache/bloodbound/packages` by default on macOS and Linux, `%LOCALAPPDATA%/Bloodbound/packages` on Windows) or set `BLOOD_PKG_CACHE` to an absolute directory outside the checkout.
+
+Setup runs `blood pkg fetch` in a temporary workspace, checks the lockfile is unchanged and verifies the cache offline. Builds use `--frozen`. Run `bash tests/packages.sh` after setup to test missing packages and tampered hashes. On older Apple Clang versions the build expands Metal shader directives only in an exported copy of the native sources.
+
+For an intentional dependency change, edit the manifests and run these commands from the repository root in Bash with the matching compiler installed.
+
+```bash
+. scripts/packages.sh
+"${BLOOD:-blood}" pkg lock
+git diff -- src/package.blood workspace.blood package.lock
+```
+
+Check the source URLs, commits, hashes and native permissions before rerunning setup and the offline audit. A compiler upgrade also requires reviewing the archive checksums, release tooling and platform bindings.
+
 ## Build on Apple Silicon
 
-Use macOS 15 or later, Xcode command line tools, libcurl headers and the [Blood 0.0.25 compiler and source](https://github.com/anomalyco/blood/releases/tag/v0.0.25). Put the compiler on PATH as `blood` or set `BLOOD` to its absolute path. Download the source tarball separately. Setup checks its SHA-256 before extracting the required packages.
+Use macOS 15 or later, Xcode command line tools, libcurl headers and the [Blood 0.0.25 compiler and source](https://github.com/anomalyco/blood/releases/tag/v0.0.25). Put the compiler on PATH as `blood` or set `BLOOD` to its absolute path. Download the source tarball separately. Setup verifies its SHA-256 and extracts only the JPEG test fixture and notices. Git and GitHub access are needed on a cold cache.
 
 ```sh
 bash scripts/setup.sh /path/to/blood-0.0.25.tar.gz

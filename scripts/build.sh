@@ -14,7 +14,9 @@ case "${1:-}" in
     *) echo "Unknown build target $1" >&2; exit 1 ;;
 esac
 bash scripts/resources.sh
-dest="$tree/directroom"
+. scripts/packages.sh
+workspace="$root/room"
+dest="$workspace/src"
 mkdir -p "$dest"
 # Recreate the generated package so removed sources cannot linger.
 for file in "$dest"/*; do
@@ -137,8 +139,8 @@ case "$(uname)" in
     export BLOOD_CACHE_DIR="$(cygpath -am "$BLOOD_CACHE_DIR")"
     ;;
 esac
-cd "$tree"
-printf 'Workspace { members: ["std", "pkg/**", "directroom"] }\n' > workspace.blood
+cp workspace.blood package.lock "$workspace/"
+cd "$workspace"
 if [ -n "${BLOOD_TARGET:-}" ]; then
   case "$BLOOD_TARGET" in
     x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu|x86_64-pc-windows-msvc|aarch64-pc-windows-msvc) ;;
@@ -146,7 +148,12 @@ if [ -n "${BLOOD_TARGET:-}" ]; then
   esac
   out="$root/cross/$BLOOD_TARGET"
   mkdir -p "$out"
-  "$blood" build room.main --target "$BLOOD_TARGET" --emit ir -o "$out/$name.ll"
+  "$blood" --frozen build room.main --target "$BLOOD_TARGET" --emit ir -o "$out/$name.ll"
+elif [ "$(uname)" = Darwin ] && ! printf '#if !defined(__has_embed)\n#error unsupported\n#endif\n' | clang -std=c23 -E -x c - >/dev/null 2>&1; then
+  ir=$(mktemp -d "$root/mac.XXXXXX")
+  trap 'rm -rf "$ir"' EXIT
+  "$blood" --frozen build room.main --emit ir -o "$ir/app.ll"
+  bash "$root/../scripts/link-macos.sh" "$ir/app.ll" "$root/$name" "$root/probe.o"
 else
-  "$blood" build room.main --opt 0 -o "$root/$name"
+  "$blood" --frozen build room.main --opt 0 -o "$root/$name"
 fi

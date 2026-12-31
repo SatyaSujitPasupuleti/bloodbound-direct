@@ -36,9 +36,9 @@ Download and Kindle checks write a private local log at `~/.bloodbound-room.tsv.
 
 ## Build from source
 
-Run these commands in Bash from the Direct repository root. Install the prerequisites for your platform below, plus Bash, `tar` and `shasum`. You need both the [Blood 0.0.25 compiler](https://github.com/anomalyco/blood/releases/tag/v0.0.25) for your host and the [matching source archive](https://github.com/anomalyco/blood/archive/refs/tags/v0.0.25.tar.gz). Put `blood` on your PATH or set `BLOOD` to the compiler’s absolute path.
+Run these commands in Bash from the Direct repository root. Install the prerequisites for your platform below, plus Git, Bash, `tar` and `shasum`. You need both the [Blood 0.0.25 compiler](https://github.com/anomalyco/blood/releases/tag/v0.0.25) for your host and the [matching source archive](https://github.com/anomalyco/blood/archive/refs/tags/v0.0.25.tar.gz). Put `blood` on your PATH or set `BLOOD` to the compiler’s absolute path.
 
-**Run setup once on each platform.** Adjust the archive path if needed. Setup checks the SHA-256 digest before extracting the required packages.
+**Run setup once on each platform.** Adjust the archive path if needed. Setup verifies the archive for license notices and a JPEG test fixture. The first run needs GitHub access to fetch the Blood packages pinned in `package.lock`. Later builds run frozen from the local cache. Rerun setup after a lockfile change or if you clear the package cache.
 
 ```bash
 bash scripts/setup.sh "$HOME/Downloads/blood-0.0.25.tar.gz"

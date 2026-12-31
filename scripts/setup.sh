@@ -11,20 +11,18 @@ if [ ! -f "$archive" ] || [ "$(shasum -a 256 "$archive" | cut -d' ' -f1)" != "$d
     exit 1
 fi
 tree=blood-0.0.25
-tar xzf "$archive" -C .build "$tree/pkg" "$tree/std" "$tree/LICENSE" "$tree/THIRD-PARTY-NOTICES.md" "$tree/UNICODE-LICENSE.txt"
-# Apple Clang versions without C23 #embed need literal byte lists.
-if [ "$(uname)" = Darwin ]; then
-    cd ".build/$tree/pkg/ui/mac"
-    for header in shaders_msl.h shaders_metallib.inc; do
-        while IFS= read -r line || [ -n "$line" ]; do
-            case "$line" in
-                '#embed '*)
-                    file=$(printf '%s' "$line" | cut -d '"' -f2)
-                    od -An -v -tu1 "$file" | awk '{for(i=1;i<=NF;i++)printf "%s,",$i; print ""}'
-                    ;;
-                *) printf '%s\n' "$line" ;;
-            esac
-        done < "$header" > "$header.tmp"
-        mv "$header.tmp" "$header"
-    done
-fi
+tar xzf "$archive" -C .build "$tree/pkg/image/fixtures/jpeg/baseline.jpg" "$tree/LICENSE" "$tree/THIRD-PARTY-NOTICES.md" "$tree/UNICODE-LICENSE.txt"
+
+. scripts/packages.sh
+# Resolve in a disposable workspace so setup cannot modify the reviewed lock.
+stage=$(mktemp -d "$PWD/.build/setup.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+mkdir "$stage/src"
+cp workspace.blood package.lock "$stage/"
+cp src/package.blood "$stage/src/"
+(
+    cd "$stage"
+    "${BLOOD:-blood}" pkg fetch
+    cmp package.lock ../../package.lock
+    "${BLOOD:-blood}" pkg fetch --offline --frozen
+)
