@@ -9,7 +9,9 @@ if [[ $1 == linux ]]; then
 fi
 failed=0
 for width in 890 1140; do
-    for page in 0 1 2 3 4 5 6 7 8 16 55 56 57 58 60 61; do
+    pages="0 1 2 3 4 5 6 7 8 10 11 12 15 16 17 18 19 55 56 57 58 60 61"
+    if [[ $width == 890 ]]; then pages="$pages 14"; fi
+    for page in $pages; do
         echo "Rendering $width page $page"
         name="frames/$width-$page"
         if ! BLOODBOUND_PAGE=$page "./$width" --headless-render "$name.png" --frames 3 >"$name.log" 2>&1 || ! test -s "$name.png"; then
