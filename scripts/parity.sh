@@ -15,17 +15,17 @@ if [[ $1 == build ]]; then
     export BLOOD_CACHE_DIR
     trap 'rm -rf "$BLOOD_CACHE_DIR"' EXIT
     mkdir "$work/toolchain" "$work/notices"
-    fetch https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-macos-arm64.tar.gz blood.tgz \
-        d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
+    fetch https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz blood.tgz \
+        0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
     tar xzf "$work/blood.tgz" -C "$work/toolchain"
     export BLOOD="$work/toolchain/blood"
     fetch https://github.com/anomalyco/blood/archive/refs/tags/v0.0.25.tar.gz source.tgz \
         26bbe6ab2fc277aca02817b9020e592d89e1af0b32552dfbc6a0aa7e460205ca
     bash scripts/setup.sh "$work/source.tgz"
-    fetch https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-macos-universal.tar.xz mingw.tar.xz \
-        b4351e7d29b9b0a706802a29e9006b0c617e06608d8d781d521d463c783bf46c
+    fetch https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz mingw.tar.xz \
+        7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be
     tar xf "$work/mingw.tar.xz" -C "$work"
-    export PATH="$work/llvm-mingw-20261215-ucrt-macos-universal/bin:$PATH"
+    export PATH="$work/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64/bin:$PATH"
     fetch https://curl.se/ca/cacert-2026-12-03.pem ca.pem \
         e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12
     export CA_BUNDLE="$work/ca.pem"
