@@ -576,7 +576,7 @@ fn preview_notes(raw:str) -> str {
 }
 
 fn balanced_title(mut v:ui.View<Msg>,title:str,pt:f32,width:f32) -> str {
-    let face=ui.Font { face:ui.FACE_USER+1u8,size_pt:pt }
+    let face=ui.Font { face:ui.FACE_USER+1u8,size_pt:serif_size(pt) }
     if title.len>120u64 || v.measure_text(title,face)<=width { return title.clone() }
     let best=width
     let result=title.clone()

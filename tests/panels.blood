@@ -171,6 +171,10 @@ fn panel_test(mut sh: ui.Window,mut scene: ui.Scene<Msg>,mut state: State) needs
     }
     rebuild(mut state.db)
     sync(mut state,mut sh,mut scene)
+    if page==60u64 || page==61u64 {
+        assert state.db.order.len()==4u64 && state.db.filter==5u64
+        if page==61u64 { assert state.sheet==1u64 && state.db.missing.len()==1u64 }
+    }
     let kind=scene.step_host(state,mut sh)
     let _=sh.present(mut scene,kind,false)
     if page==7u64 && scene.vp().w==890.0 {
