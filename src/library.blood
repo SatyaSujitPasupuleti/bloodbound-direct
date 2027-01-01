@@ -21,6 +21,10 @@ struct Library {
     composing: bool = false
     parent: u64 = 0
     busy: bool = false
+    copies: Vec<Vec<str>>
+    missing: Vec<str>
+    relocating: u64 = 0
+    edition_label: str = "EPUB"
     saved_path: str = ""
     matches: Vec<u64>
     books: Vec<Vec<str>>
@@ -85,7 +89,7 @@ fn disk(mode: u64) -> str needs { LibraryHost, std.sys.Fs } {
     std.text.from_utf8_lossy(bytes)
 }
 fn library() -> Library needs { LibraryHost, std.sys.Fs } {
-    let db = Library { next_local: 402u64, account: AccountSource { id:"",name:"",offered:empty() }, parked:Vec.new<AccountSource>(), other_accounts:Vec.new<str>(), providers: builtins(), available: Vec.new<Provider>(), matches: Vec.new<u64>(), books: empty(), genres: Vec.new<str>(), choices: Vec.new<str>(), order: Vec.new<u64>(), history: Vec.new<u64>(), filters: Vec.new<str>() }
+    let db = Library { copies:empty(), missing:Vec.new<str>(), next_local: 402u64, account: AccountSource { id:"",name:"",offered:empty() }, parked:Vec.new<AccountSource>(), other_accounts:Vec.new<str>(), providers: builtins(), available: Vec.new<Provider>(), matches: Vec.new<u64>(), books: empty(), genres: Vec.new<str>(), choices: Vec.new<str>(), order: Vec.new<u64>(), history: Vec.new<u64>(), filters: Vec.new<str>() }
     register_accounts(mut db)
     let _=read_repo(mut db,disk(2u64),false)
     let catalog = disk(0u64)
@@ -177,6 +181,15 @@ fn restore_profile(mut db:Library,profile:str) -> bool {
             if f.len()!=3u64 || !profile_bit(f[1u64]) || !install(mut db,f[2u64],f[1u64]=="1") { return false }
             continue
         }
+        if kind=="copy" && f.len()==4u64 {
+            if !local_epub(f[2u64]) || !clean_text(f[3u64]) || f[3u64].len==0u64 { return false }
+            let known=false
+            for book in db.books { if book[0u64]==f[1u64] { known=true; break } }
+            if !known { return false }
+            for c in db.copies { if c[1u64]==f[2u64] { return false } }
+            db.copies.push(fields("${f[1u64]}\t${f[2u64]}\t${f[3u64]}"))
+            continue
+        }
         if kind=="downloads" {
             if downloads || f.len()!=3u64 || !profile_bit(f[1u64]) { return false }
             downloads=true
@@ -260,12 +273,16 @@ fn save_profile(mut db: Library) -> bool needs { LibraryHost, std.sys.Fs } {
         else { text="${text}\nsource\t${on}\t${raw}" }
     }
     for b in db.books {
-        if b[7u64]=="1" || b[8u64]=="1" || b[9u64].len>0u64 || b[10u64]!="0" {
+        if has_copy(db,b[0u64]) || b[7u64]=="1" || b[8u64]=="1" || b[9u64].len>0u64 || b[10u64]!="0" {
             let line=b[0u64].clone()
             for j in 1u64..14u64 { let part=b[j]; line="${line}\t${part}" }
             text="${text}\n${line}"
             if text.len>4000000u64 { db.note="Profile exceeds the 4 MB limit"; return false }
         }
+    }
+    for c in db.copies {
+        text="${text}\ncopy\t${c[0u64]}\t${c[1u64]}\t${c[2u64]}"
+        if text.len>4000000u64 { db.note="Profile exceeds the 4 MB limit"; return false }
     }
     if text.len==0u64 || text.len>4000000u64 { db.note="Profile exceeds the 4 MB limit"; return false }
     let path=profile_path()
@@ -363,11 +380,11 @@ fn rebuild(mut db: Library) {
         }
     }
     if db.tab==2u64 {
-        db.filters=fields("All\tWant to Read\tSaved\tReading\tRead")
+        db.filters=fields("All\tWant to Read\tSaved\tReading\tRead\tDownloaded")
         for i in 0u64..db.books.len() {
             let b=db.books[i]
             let f=db.filter
-            if ((f==0u64 || f==1u64) && b[8u64]=="1") || ((f==0u64 || f==2u64) && b[7u64]=="1") || ((f==0u64 || f==3u64) && b[9u64]=="currently-reading") || ((f==0u64 || f==4u64) && b[9u64]=="read") { db.order.push(i) }
+            if ((f==0u64 || f==5u64) && has_copy(db,b[0u64])) || ((f==0u64 || f==1u64) && b[8u64]=="1") || ((f==0u64 || f==2u64) && b[7u64]=="1") || ((f==0u64 || f==3u64) && b[9u64]=="currently-reading") || ((f==0u64 || f==4u64) && b[9u64]=="read") { db.order.push(i) }
         }
     }
     if db.selected>=db.order.len() { db.selected=0u64 }
@@ -384,6 +401,28 @@ fn update(mut db: Library, op: u64, arg: u64, text: str) -> u64 needs { LibraryH
         db.offer=""
     }
     if op==93u64 && db.store_until==0u64 { store_begin(mut db,""); return db.rev }
+    if op==103u64 { open_copy(mut db,arg); return db.rev }
+    if op==102u64 && db.sheet==1u64 && arg<db.copies.len() && db.selected<db.order.len() {
+        refresh_copies(mut db)
+        let c=db.copies[arg]
+        if c[0u64]==db.books[db.order[db.selected]][0u64] && !unavailable(db,c[1u64]) && !db.testing {
+            if request(38u64,1u64,c[1u64])==0u64 { db.note="Could not reveal this file." }
+        }
+        return db.rev
+    }
+    if op==101u64 && db.sheet==1u64 && !db.busy {
+        db.relocating=arg
+        let result=request(45u64,0u64,db.folder)
+        if result==2u64 { db.parent=1u64; db.sheet=101u64 }
+        if result==1u64 { locate_copy(mut db,disk(30u64)) }
+        return db.rev
+    }
+    if op==23u64 && db.sheet==101u64 { locate_copy(mut db,text); return db.rev }
+    if op==25u64 && arg<db.providers.len() { db.edition_label=db.providers[arg].name.clone() }
+    if op==45u64 && arg<db.account.offered.len() {
+        let edition=db.account.offered[arg]
+        db.edition_label=if edition.len()>=5u64 { "${edition[1u64]} · ${edition[3u64]} · ${edition[4u64]}" } else { "EPUB" }
+    }
     account_action(mut db,op,arg)
     if op==1u64 { db.tab=arg; db.filter=0u64; db.selected=0u64; schedule(mut db) }
     if op==2u64 { if arg<db.order.len() { db.selected=arg }; return db.rev }
@@ -416,7 +455,7 @@ fn update(mut db: Library, op: u64, arg: u64, text: str) -> u64 needs { LibraryH
             db.next_local=next
         }
     }
-    if op==20u64 { db.sheet=arg; db.saved_path="" }
+    if op==20u64 { db.sheet=arg; db.saved_path=""; if arg==1u64 { refresh_copies(mut db) } }
     if op==21u64 { let i=db.history[arg]; change(mut db,i,9u64,"") }
     if db.fetching_repo && (op==22u64 || op==1u64 || op==20u64) {
         let _=request(75u64,0u64,"")

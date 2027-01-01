@@ -31,6 +31,18 @@ int room_open(const char *path,int browser) {
         NSString *s=[NSString stringWithUTF8String:path];
         if(!s)return 0;
         if(browser)return [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:s]];
+        // A typed local-file request distinguishes opening a book from
+        // revealing its absolute path. Never parse the path as a URL.
+        if([s hasPrefix:@"epub:/"]) {
+            NSString *book=[s substringFromIndex:5];
+            if(![book.pathExtension.lowercaseString isEqualToString:@"epub"])return 0;
+            NSURL *file=[NSURL fileURLWithPath:book isDirectory:NO];
+            NSNumber *regular=nil;
+            if(![file getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil] || !regular.boolValue)return 0;
+            NSWorkspace *workspace=NSWorkspace.sharedWorkspace;
+            if(![workspace URLForApplicationToOpenURL:file])return 0;
+            return [workspace openURL:file];
+        }
         BOOL dir=NO;
         if(![[NSFileManager defaultManager] fileExistsAtPath:s isDirectory:&dir])return 0;
         NSURL *url=[NSURL fileURLWithPath:s];

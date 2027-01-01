@@ -114,6 +114,46 @@ fn account_flow() needs { LibraryHost, std.os.Libc, std.sys.Fs } {
     assert next.busy
     finish_download(mut next)
     assert next.saved_path.ends_with("The Love Hypothesis (2).epub")
+    assert next.copies.len()==0u64
+    let first=next.saved_path.clone()
+    let _=update(mut next,45u64,0u64,"")
+    runtime_poll(mut next)
+    let _=update(mut next,46u64,0u64,"")
+    assert next.busy
+    poll_online(mut next)
+    assert next.copies.len()==1u64 && next.copies[0u64][1u64].ends_with(" (3).epub")
+    assert next.copies[0u64][2u64].contains("Love Hypothesis")
+    locate_copy(mut next,first)
+    assert next.copies.len()==2u64
+    next.folder=""
+    assert save_profile(mut next)
+    let shelf=library()
+    shelf.tab=2u64
+    shelf.filter=5u64
+    rebuild(mut shelf)
+    assert shelf.order.len()==1u64 && shelf.copies.len()==2u64 && shelf.history.len()==0u64
+    assert shelf.copies[1u64][1u64]==first && shelf.folder==""
+    let missing="${first}.missing.epub"
+    record_copy(mut shelf,missing,"Local EPUB",2u64)
+    assert unavailable(shelf,missing)
+    shelf.relocating=2u64
+    locate_copy(mut shelf,first)
+    assert !unavailable(shelf,missing) && shelf.copies[1u64][1u64]==first
+    assert shelf.snapshot==next.snapshot
+    let calls_before=request(98u64,0u64,"")
+    let _=update(mut shelf,103u64,0u64,"")
+    assert shelf.sheet==1u64 && shelf.note.contains("Choose a local edition")
+    let _=update(mut shelf,103u64,1u64,"")
+    assert shelf.note.contains("default EPUB reader")
+    let alternate=std.text.replace(first,"/The Love","/./The Love")
+    shelf.relocating=0u64
+    locate_copy(mut shelf,alternate)
+    assert shelf.copies.len()==2u64 && shelf.note.contains("full path")
+    shelf.testing=true
+    record_copy(mut shelf,missing,"Moved",2u64)
+    let _=update(mut shelf,103u64,2u64,"")
+    assert shelf.note.contains("File missing")
+    assert shelf.snapshot==next.snapshot && request(98u64,0u64,"")==calls_before
     let _=update(mut next,44u64,0u64,"")
     assert next.account.offered.len()==0u64
     let _=update(mut next,22u64,0u64,"")

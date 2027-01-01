@@ -196,8 +196,10 @@ fn lounge(s: State, mut v: ui.View<Msg>, width: f32, height: f32) {
                     caps(mut v,if year.len>0u64 { "${g}    ·    ${year}" } else { g },gold())
                     let title = b[1u64]
                     let size:f32 = if title.len>30u64 { 26.0 } else if title.len>21u64 || width<1030.0 { 32.0 } else { 41.0 }
-                    let title_height = if title.len>26u64 && width<1060.0 || title.len>38u64 { size*2.36 } else { size*1.25 }
-                    v.text_box("title",balanced_title(mut v,title,size,width*0.46),.Fill,.Fixed(title_height),v.style(font(size,cream())))
+                    let lines=balanced_title(mut v,title,size,width*0.46)
+                    let wrapped=lines.contains("\n") || title.len>38u64 || (title.len>26u64 && width<1060.0)
+                    let title_height = if wrapped { size*2.5 } else { size*1.25 }
+                    v.text_box("title",lines,.Fill,.Fixed(title_height),v.style(font(size,cream())))
                     v.text_box("by",b[2u64],.Fill,.Fixed(23.0),v.style(font(17.0,cream())))
                     rule(mut v)
                     v.text_box("story",preview_notes(b[5u64]),.Fill,.Fixed(if height < 730.0 { 42.0 } else if b[5u64].len<65u64 { 25.0 } else { 68.0 }),v.style(ui.Style { clip_children: true,..font(16.0,cream()) }))
@@ -248,7 +250,7 @@ fn lounge(s: State, mut v: ui.View<Msg>, width: f32, height: f32) {
     v.image("ledge",ui.Size { w: width,h: 28.0 },s.art[1u64])
 }
 fn sheet_view(s: State,mut v: ui.View<Msg>,height: f32) {
-    let title = if s.sheet==73u64 { "Import from GitHub" } else if s.sheet==2u64 { "Settings" } else if s.sheet==4u64 { s.db.account.name } else if s.sheet==15u64 { "Download folder" } else if s.sheet==14u64 { "Import JSON" } else if s.sheet==32u64 { "Choose EPUB for draft" } else { "Import Goodreads CSV" }
+    let title = if s.sheet==101u64 { "Locate EPUB" } else if s.sheet==73u64 { "Import from GitHub" } else if s.sheet==2u64 { "Settings" } else if s.sheet==4u64 { s.db.account.name } else if s.sheet==15u64 { "Download folder" } else if s.sheet==14u64 { "Import JSON" } else if s.sheet==32u64 { "Choose EPUB for draft" } else { "Import Goodreads CSV" }
     v.col("folio",ui.Box { h: .Fill,pad: ui.Insets.xy(38.0,26.0),gap: 18.0 }) { mut v =>
         v.row("heading",ui.Box { align: .Center }) { mut v =>
             v.label_styled(title,v.style(font(30.0,ink())))
@@ -285,7 +287,7 @@ fn sheet_view(s: State,mut v: ui.View<Msg>,height: f32) {
             }
             v.field("path",if s.sheet==73u64 { "https://github.com/owner/repository" } else { "Enter the full local path" },s.draft,field(mut v),|move q| .Draft(move q))
             if s.sheet==73u64 { button(mut v,"accounts","Import account sources",.Accounts,true) }
-            button(mut v,"submit",if s.sheet==73u64 { "Import catalog" } else if s.sheet==15u64 { "Use this folder" } else if s.sheet==32u64 { "Save .eml" } else { "Import" },.Submit,false)
+            button(mut v,"submit",if s.sheet==101u64 { "Link EPUB" } else if s.sheet==73u64 { "Import catalog" } else if s.sheet==15u64 { "Use this folder" } else if s.sheet==32u64 { "Save .eml" } else { "Import" },.Submit,false)
         }
     }
 }
@@ -432,6 +434,7 @@ fn book_spread(s:State,mut v:ui.View<Msg>,w:f32,h:f32,lift:f32) {
                         v.row("sources",ui.Box { align:.Center }) { mut v =>
                             v.label_styled(if list { s.db.account.name } else { "Download sources" },v.style(ui.Style { font:ui.Font { face:ui.FACE_USER+1u8,size_pt:20.0 },color:.Some(ink()) }))
                             v.space()
+                            if direct && !list && !busy { inset_action(mut v,"locate","Locate EPUB…",.Act(101u64,0u64),false) }
                             if list && !busy { inset_action(mut v,"back","‹ Back to sources",.Act(49u64,0u64),false) }
                         }
                         if direct && s.meta[16u64]=="1" && s.meta[9u64].len>0u64 { v.text_box("savedNote",s.meta[9u64],.Fill,.Hug,v.style(font(14.0,wine()))) }
@@ -447,6 +450,26 @@ fn book_spread(s:State,mut v:ui.View<Msg>,w:f32,h:f32,lift:f32) {
                         }
                         v.scroll(if list { "editions" } else { "providers" },ui.Box { h:.Fill }) { mut v =>
                             v.col(if list { "choices" } else { "offers" },ui.Box { style:v.style(ui.Style { fade_enter:true,enter_dy:5.0 }),gap:16.0,pad:ui.Insets.all(7.0) }) { mut v =>
+                                if !list && !busy {
+                                    for i in 0u64..s.db.copies.len() {
+                                        let c=s.db.copies[i]
+                                        if c[0u64]!=b[0u64] { continue }
+                                        let missing=unavailable(s.db,c[1u64])
+                                        v.col_at("localCopy",i,ui.Box { gap:8.0,align:.Center }) { mut v =>
+                                            v.col("copyInfo",ui.Box { gap:3.0 }) { mut v =>
+                                                v.text_box("label",if missing { "Missing · ${c[2u64]}" } else { c[2u64] },.Fill,.Hug,v.style(font(16.0,ink())))
+                                                v.text_box("path",c[1u64],.Fill,.Hug,v.style(font(13.0,wine())))
+                                            }
+                                            if missing { compact_button(mut v,"locate","Reconnect…",.Act(101u64,i+1u64),true) }
+                                            else {
+                                                v.row("copyActions",ui.Box { gap:8.0 }) { mut v =>
+                                                    compact_button(mut v,"openCopy","Open book",.Act(103u64,i+1u64),false)
+                                                    compact_button(mut v,"show","Show saved file",.Act(102u64,i),true)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 for item in s.sources {
                                     if direct && item[3u64]=="account" && item[2u64]=="1" {
                                         let slot=num(item[5u64])
@@ -555,7 +578,7 @@ fn preview_notes(raw:str) -> str {
 }
 
 fn balanced_title(mut v:ui.View<Msg>,title:str,pt:f32,width:f32) -> str {
-    let face=ui.Font { face:ui.FACE_USER+1u8,size_pt:pt }
+    let face=ui.Font { face:ui.FACE_USER+1u8,size_pt:serif_size(pt) }
     if title.len>120u64 || v.measure_text(title,face)<=width { return title.clone() }
     let best=width
     let result=title.clone()

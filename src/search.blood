@@ -117,7 +117,15 @@ fn poll_online(mut db: Library) needs { LibraryHost, std.sys.Fs } {
         if result>0u64 { db.composing=false }
         if result==2u64 { db.note="Mail could not complete the draft. Try Save .eml or web upload."; db.rev+=1u64 }
     }
-    if db.busy { finish_download(mut db) }
+    if db.busy {
+        db.saved_path=""
+        finish_download(mut db)
+        if !db.busy && db.saved_path.len>0u64 {
+            let path=db.saved_path.clone()
+            let label=if clean_text(db.edition_label) && db.edition_label.len>0u64 { db.edition_label.clone() } else { "EPUB" }
+            record_copy(mut db,path,label,0u64)
+        }
+    }
     if event>=2u64 { db.rev+=1u64 }
     if event%2u64==1u64 && db.sheet==0u64 {
         let text=disk(10u64)
