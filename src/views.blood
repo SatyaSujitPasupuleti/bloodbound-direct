@@ -196,8 +196,10 @@ fn lounge(s: State, mut v: ui.View<Msg>, width: f32, height: f32) {
                     caps(mut v,if year.len>0u64 { "${g}    ·    ${year}" } else { g },gold())
                     let title = b[1u64]
                     let size:f32 = if title.len>30u64 { 26.0 } else if title.len>21u64 || width<1030.0 { 32.0 } else { 41.0 }
-                    let title_height = if title.len>26u64 && width<1060.0 || title.len>38u64 { size*2.36 } else { size*1.25 }
-                    v.text_box("title",balanced_title(mut v,title,size,width*0.46),.Fill,.Fixed(title_height),v.style(font(size,cream())))
+                    let lines=balanced_title(mut v,title,size,width*0.46)
+                    let wrapped=lines.contains("\n") || title.len>38u64 || (title.len>26u64 && width<1060.0)
+                    let title_height = if wrapped { size*2.5 } else { size*1.25 }
+                    v.text_box("title",lines,.Fill,.Fixed(title_height),v.style(font(size,cream())))
                     v.text_box("by",b[2u64],.Fill,.Fixed(23.0),v.style(font(17.0,cream())))
                     rule(mut v)
                     v.text_box("story",preview_notes(b[5u64]),.Fill,.Fixed(if height < 730.0 { 42.0 } else if b[5u64].len<65u64 { 25.0 } else { 68.0 }),v.style(ui.Style { clip_children: true,..font(16.0,cream()) }))
@@ -576,7 +578,7 @@ fn preview_notes(raw:str) -> str {
 }
 
 fn balanced_title(mut v:ui.View<Msg>,title:str,pt:f32,width:f32) -> str {
-    let face=ui.Font { face:ui.FACE_USER+1u8,size_pt:pt }
+    let face=ui.Font { face:ui.FACE_USER+1u8,size_pt:serif_size(pt) }
     if title.len>120u64 || v.measure_text(title,face)<=width { return title.clone() }
     let best=width
     let result=title.clone()
